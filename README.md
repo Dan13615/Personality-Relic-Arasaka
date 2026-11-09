@@ -76,7 +76,18 @@ claude -p "ton message" --output-format stream-json --verbose --include-partial-
 Si `claude` n'est pas trouvé ou n'est pas connecté, elle le dit dans la bulle, avec la cause technique.
 
 **Ollama (optionnel)** : un modèle qui tourne sur ton Mac, sans Internet. Si Ollama est installé
-et lancé, choisis « Cerveau → Ollama » dans le menu. Sinon l'entrée affiche « (non installé) ».
+et lancé, choisis « Cerveau → Ollama » dans le menu, puis ton modèle dans « Cerveau → Modèle Ollama »
+(la liste des modèles installés, relue à chaque ouverture du menu ; le choix vaut dès le message
+suivant). Sinon l'entrée affiche « (non installé) ».
+
+- **Discussion seulement** : en local, elle n'a aucun pouvoir (ni rappels, ni apps, ni fichiers, ni
+  comptes). L'app le lui rappelle dans son prompt ; si tu lui demandes une action, elle te propose
+  de repasser sur Claude.
+- **Réflexion désactivée** (`"think": false`), et tout bloc `<think>…</think>` est retiré du texte.
+- **Contexte** : `ollamaContext` (8192 jetons par défaut ; sa personnalité seule en fait ~2 100).
+- **Premier message** : le modèle se charge en mémoire (une ligne « ⏳ Je charge mon cerveau
+  local… » s'affiche) ; Capri le précharge dès que tu ouvres la bulle.
+- Si le modèle choisi n'est pas installé et qu'il n'y en a qu'un, elle bascule dessus toute seule.
 
 ### Réglages
 

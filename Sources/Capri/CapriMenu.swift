@@ -56,6 +56,26 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         ollama.isEnabled = ollamaInstalled
         ollama.state = controller.activeBrain is OllamaBrain ? .on : .off
         brainMenu.addItem(ollama)
+
+        // Les modèles installés, lus à chaque ouverture du menu ; le modèle choisi est coché.
+        if ollamaInstalled, let models = OllamaBrain.installedModelsNow() {
+            let modelItem = NSMenuItem(title: "Modèle Ollama", action: nil, keyEquivalent: "")
+            let modelMenu = NSMenu()
+            modelMenu.autoenablesItems = false
+            if models.isEmpty {
+                let none = NSMenuItem(title: "Aucun modèle (ollama pull …)", action: nil, keyEquivalent: "")
+                none.isEnabled = false
+                modelMenu.addItem(none)
+            }
+            for model in models {
+                let entry = item(model, #selector(chooseOllamaModel(_:)))
+                entry.representedObject = model
+                entry.state = model == controller.settings.ollamaModel ? .on : .off
+                modelMenu.addItem(entry)
+            }
+            modelItem.submenu = modelMenu
+            brainMenu.addItem(modelItem)
+        }
         brainItem.submenu = brainMenu
         menu.addItem(brainItem)
 
@@ -218,6 +238,11 @@ final class CapriMenu: NSObject, NSMenuDelegate {
     @objc private func newConversation() { controller.newConversation() }
     @objc private func editPersona() { controller.editPersona() }
     @objc private func toggleCalm() { controller.toggleCalm() }
+
+    @objc private func chooseOllamaModel(_ sender: NSMenuItem) {
+        guard let model = sender.representedObject as? String else { return }
+        controller.setOllamaModel(model)
+    }
 
     @objc private func chooseBrain(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }

@@ -20,7 +20,12 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     // MARK: Discussion (étape 2)
     private(set) var settings = CapriSettings.load()
     private lazy var claudeBrain = ClaudeBrain(settings: settings)
-    private lazy var ollamaBrain = OllamaBrain(settings: settings)
+    private lazy var ollamaBrain: OllamaBrain = {
+        let brain = OllamaBrain { [unowned self] in self.settings }
+        // Modèle absent et un seul installé : on retient ce choix.
+        brain.onModelSwitched = { [weak self] model in self?.setOllamaModel(model) }
+        return brain
+    }()
     /// Modèles Ollama installés, ou `nil` si Ollama ne répond pas (pas installé ou pas lancé).
     private(set) var ollamaModels: [String]?
     private(set) lazy var chat = ChatWindowController(model: ChatModel { [unowned self] in self.activeBrain },
@@ -490,6 +495,8 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             speech.hide()
             machine.chatOpened()
             chat.open(near: spriteRect, on: screen)
+            // Cerveau local : on charge le modèle en mémoire dès l'ouverture, pour gagner du temps.
+            if activeBrain is OllamaBrain { OllamaBrain.preload(settings.ollamaModel) }
         }
     }
 
@@ -500,6 +507,13 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     /// Le cerveau utilisé : Ollama seulement s'il est choisi ET disponible, sinon Claude.
     var activeBrain: ChatBrain {
         settings.brain == "ollama" && ollamaModels != nil ? ollamaBrain : claudeBrain
+    }
+
+    /// Menu « Modèle Ollama » : s'applique dès le prochain message.
+    func setOllamaModel(_ model: String) {
+        settings.ollamaModel = model
+        settings.save()
+        log.notice("Modèle Ollama : \(model, privacy: .public)")
     }
 
     func setBrain(_ name: String) {
@@ -606,8 +620,17 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     /// Le mode --selftest : une conversation à part (invisible), avec tous les pouvoirs,
     /// dont on renvoie le déroulé au Terminal. Capri s'anime quand même à l'écran.
     private func runSelfTest(messages: [String], answers: [String]?, send: @escaping ([String: Any]) -> Void) async {
-        let brain = ClaudeBrain(settings: settings)
-        brain.isToolRunning = { [weak self] in (self?.registry.activeCalls ?? 0) > 0 }
+        // Le même type de cerveau que la bulle (Claude ou Ollama), mais une conversation à part.
+        let brain: ChatBrain
+        if activeBrain is OllamaBrain {
+            let local = OllamaBrain { [unowned self] in self.settings }
+            local.onModelSwitched = { [weak self] model in self?.setOllamaModel(model) }
+            brain = local
+        } else {
+            let claude = ClaudeBrain(settings: settings)
+            claude.isToolRunning = { [weak self] in (self?.registry.activeCalls ?? 0) > 0 }
+            brain = claude
+        }
         let model = ChatModel { brain }
         model.registry = registry
         // Les demandes d'autorisation reçoivent ces réponses dans l'ordre (sinon : refus).

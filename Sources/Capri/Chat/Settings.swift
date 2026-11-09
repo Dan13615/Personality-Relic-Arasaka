@@ -11,6 +11,8 @@ struct CapriSettings: Codable {
     var claudePath: String?
     /// Modèle Ollama (voir `ollama list`).
     var ollamaModel: String = "llama3.2"
+    /// Taille du contexte Ollama, en jetons (sinon 4096 par défaut : sa personnalité serait tronquée).
+    var ollamaContext: Int = 8192
     /// Délai max sans aucune sortie du cerveau, en secondes.
     var timeoutSeconds: Double = 60
 
@@ -43,6 +45,7 @@ struct CapriSettings: Codable {
         claudeModel = try c.decodeIfPresent(String.self, forKey: .claudeModel) ?? d.claudeModel
         claudePath = try c.decodeIfPresent(String.self, forKey: .claudePath)
         ollamaModel = try c.decodeIfPresent(String.self, forKey: .ollamaModel) ?? d.ollamaModel
+        ollamaContext = try c.decodeIfPresent(Int.self, forKey: .ollamaContext) ?? d.ollamaContext
         timeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .timeoutSeconds) ?? d.timeoutSeconds
         allowedFolders = try c.decodeIfPresent([String].self, forKey: .allowedFolders) ?? d.allowedFolders
         shortcutDecisions = try c.decodeIfPresent([String: String].self, forKey: .shortcutDecisions) ?? d.shortcutDecisions
@@ -81,7 +84,7 @@ struct CapriSettings: Codable {
 
     func save() {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         if let data = try? encoder.encode(self) {
             try? data.write(to: Self.fileURL)
         }

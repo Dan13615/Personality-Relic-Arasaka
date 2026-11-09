@@ -104,6 +104,8 @@ final class ChatModel: ObservableObject, ToolObserver {
             messages.append(Message(role: .action, text: line))
             isWaitingFirstWords = false
             onThinking()
+        case .info(let line):
+            messages.append(Message(role: .action, text: line))
         case .text(let chunk):
             show(parser.feed(chunk))
         }
@@ -121,7 +123,10 @@ final class ChatModel: ObservableObject, ToolObserver {
         if let id = currentCapriID, let index = messages.firstIndex(where: { $0.id == id }) {
             messages[index].text += output.text
         } else {
-            let message = Message(role: .capri, text: output.text)
+            // Début d'une bulle : pas d'espace en tête (certains modèles en mettent un après la balise).
+            let text = String(output.text.drop { $0.isWhitespace })
+            guard !text.isEmpty else { return }
+            let message = Message(role: .capri, text: text)
             currentCapriID = message.id
             messages.append(message)
         }

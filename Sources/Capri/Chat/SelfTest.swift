@@ -34,7 +34,7 @@ enum SelfTest {
         let settings = CapriSettings.load()
         let brain: ChatBrain
         if settings.brain == "ollama" {
-            brain = OllamaBrain(settings: settings)
+            brain = OllamaBrain { settings }
         } else {
             let claude = ClaudeBrain(settings: settings)
             claude.withPowers = false

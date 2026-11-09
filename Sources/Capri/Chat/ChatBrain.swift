@@ -5,6 +5,7 @@ enum BrainEvent {
     case text(String)          // un morceau de texte
     case newMessage            // un nouveau message commence (par exemple après l'utilisation d'un outil)
     case webTool(String)       // il utilise un outil web intégré de Claude (WebSearch, WebFetch)
+    case info(String)          // une petite ligne d'information (chargement du modèle…)
 }
 
 /// Un « cerveau » : quelque chose qui sait répondre à un message, morceau par morceau.
@@ -32,6 +33,7 @@ enum BrainError: LocalizedError {
     case timeout(Double)
     case cliFailed(String)
     case ollamaUnavailable(String)
+    case ollamaModelMissing(requested: String, installed: [String])
 
     /// La phrase de Capri.
     var capriMessage: String {
@@ -46,6 +48,10 @@ enum BrainError: LocalizedError {
             return "Aïe, un bobo dans mon cerveau. Réessaie dans un instant ?"
         case .ollamaUnavailable:
             return "Mon cerveau local, Ollama, ne répond pas. Il est bien lancé ?"
+        case .ollamaModelMissing(let requested, let installed):
+            return installed.isEmpty
+                ? "Mon cerveau local est vide : aucun modèle installé dans Ollama (« \(requested) » introuvable)."
+                : "Je ne trouve pas le modèle « \(requested) ». Choisis-en un dans mon menu → Cerveau → Modèle Ollama."
         }
     }
 
@@ -62,6 +68,10 @@ enum BrainError: LocalizedError {
             return detail
         case .ollamaUnavailable(let detail):
             return detail
+        case .ollamaModelMissing(_, let installed):
+            return installed.isEmpty
+                ? "Installe un modèle avec `ollama pull <nom>`, puis réessaie."
+                : "Modèles installés : \(installed.joined(separator: ", "))."
         }
     }
 
