@@ -5,7 +5,8 @@ sur son ordi, sort la tête du bas de l'écran, se téléporte en glitch… et r
 la cliques, la caresses ou la déplaces. Projet perso, pour apprendre AppKit et SpriteKit.
 
 > Étapes faites : 1. Capri sur le bureau, 2. la discussion avec sa personnalité, 3. ses pouvoirs d'assistante.
-> À venir : 4. de vraies animations image par image.
+> À venir : 4. de vraies animations image par image — **les images existent** (voir
+> `Resources/Sprites/Clips/`), il reste à les jouer dans `PetScene`.
 
 ## Lancer Capri
 
@@ -252,9 +253,11 @@ autorisations macOS. Ollama pourra plus tard utiliser le même registre avec son
 Capri/
 ├── Package.swift                 # le projet SwiftPM (aucune dépendance externe)
 ├── Scripts/run.sh                # compile + fabrique Capri.app + lance
-├── Tools/slice-sprites.swift     # découpe la planche en sprites transparents
+├── Tools/slice-sprites.swift     # découpe la planche en poses + bandes d'animation
 ├── Assets/
-│   ├── source/capri-sheet.webp   # la planche d'origine
+│   ├── source/capri-sheet.png    # la planche : une ligne par animation, une colonne par image
+│   ├── source/capri-sheet.json   # ce que contient la planche (clips, cadence, poses de l'app)
+│   ├── source/capri-sheet-v1.webp # l'ancienne planche (13 poses fixes), remplacée
 │   └── preview/                  # planches d'aperçu générées (fond clair / sombre)
 └── Sources/Capri/
     ├── main.swift                # point d'entrée : crée l'app et le AppDelegate
@@ -290,7 +293,9 @@ Capri/
     │   ├── ConnectorGate.swift   # le portier des connecteurs claude.ai (confirmations)
     │   ├── GoogleAuth.swift      # connexion Google (OAuth + PKCE, jeton dans le Trousseau)
     │   └── GoogleTools.swift     # Carnet de Capri (Google Docs) et Google Tasks
-    └── Resources/Sprites/*.png   # les sprites découpés
+    └── Resources/Sprites/
+        ├── *.png                 # une image fixe par pose (ce que l'app charge aujourd'hui)
+        └── Clips/                # une bande par animation + clips.json (pour l'étape 4)
 Persona/capri.md                  # SA PERSONNALITÉ (modifiable sans recompiler)
 ```
 
@@ -299,6 +304,25 @@ Pour régénérer les sprites (par exemple avec une nouvelle planche) :
 ```bash
 swift Tools/slice-sprites.swift
 ```
+
+### La planche
+
+`Assets/source/capri-sheet.png` est une grille : **une ligne par animation, une colonne par
+image**, dans des cases de 124×124 px. `capri-sheet.json` la décrit — pour chaque clip son nom,
+sa ligne, son nombre d'images, sa cadence, s'il boucle — et donne la table « pose de l'app →
+(clip, image à figer) » que l'outil utilise pour écrire les 13 PNG que l'app charge aujourd'hui.
+
+Chaque clip est posé sur une **ligne de sol commune** : le décalage est constant à l'intérieur
+d'un clip, donc un saut monte toujours, mais d'un clip à l'autre les pieds restent au même
+niveau. L'outil recadre ensuite tout le monde sur le plus petit rectangle qui contient tous les
+pixels de toutes les images (91×92 px) : poses et animations partagent donc exactement le même
+canevas.
+
+Elle a été produite avec [PixelLab](https://pixellab.ai) : le personnage (88×88, 4 directions)
+est né d'une image de référence tirée de l'ancienne planche, recolorée vers le rouge rosé
+`#FF1E56`. Les poses viennent du moteur `pixminimax` (il exécute vraiment l'action décrite,
+contrairement au moteur `v3` qui reste collé à la pose de référence) ; les mouvements viennent
+des animations modèles (marche, course, saut, chute…).
 
 ## Comment ça marche
 
@@ -318,12 +342,18 @@ une nouvelle activité, avec des poids (la balade est fréquente, l'équilibre s
 Les clics, caresses et glisser provoquent des transitions. La machine ne dessine rien : elle
 annonce le nouvel état, et `PetController` le met en scène.
 
-**Les poses.** On n'a qu'une image par pose, alors on les anime « à la main » avec SpriteKit :
-respiration (étirement vertical de 2 %), miroir selon la direction, lévitation sinusoïdale,
-petits sauts, balancements. Chaque changement de pose est masqué par un scintillement glitch de
-~120 ms. La téléportation combine tremblements, copies magenta et cyan décalées (« RGB split »)
-et un écrasement en ligne, comme un vieil écran qui s'éteint. Toutes les poses partagent le même
-canevas, ancré en bas au centre : changer de pose ne la fait pas sauter.
+**Les poses.** L'app n'affiche qu'une image par pose, alors on les anime « à la main » avec
+SpriteKit : respiration (étirement vertical de 2 %), miroir selon la direction, lévitation
+sinusoïdale, petits sauts, balancements. Chaque changement de pose est masqué par un
+scintillement glitch de ~120 ms. La téléportation combine tremblements, copies magenta et cyan
+décalées (« RGB split ») et un écrasement en ligne, comme un vieil écran qui s'éteint. Toutes
+les poses partagent le même canevas, ancré en bas au centre : changer de pose ne la fait pas
+sauter. Les textures sont en filtrage `.nearest`, sinon l'agrandissement rendrait flous les
+pixels de la planche.
+
+Les 24 bandes de `Resources/Sprites/Clips/` contiennent, elles, les images une par une : c'est
+la matière de l'étape 4. Chaque bande est une rangée d'images de 91×92 px, et `clips.json`
+donne pour chacune sa cadence et si elle boucle.
 
 **La discussion.** Un clic passe par `PetController.handleClick()`, qui ouvre la bulle et
 prévient la machine à états (état `chatting` : elle arrête de se balader). `ChatModel` envoie le

@@ -67,7 +67,7 @@ enum FileTools {
     static func all(settings: @escaping () -> CapriSettings) -> [Tool] {
         [
             Tool(name: "search_files",
-                 description: "Cherche des fichiers avec Spotlight dans les dossiers autorisés (Bureau, Documents, Téléchargements par défaut). La requête peut être un nom, un mot du contenu, ou une syntaxe Spotlight (ex. « kind:pdf facture »). Renvoie jusqu'à 20 résultats, les plus récents d'abord.",
+                 description: "Cherche des fichiers avec Spotlight dans les dossiers autorisés (Bureau, Documents, Téléchargements et ~/Project par défaut). La requête peut être un nom, un mot du contenu, ou une syntaxe Spotlight (ex. « kind:pdf facture »). Renvoie jusqu'à 20 résultats, les plus récents d'abord.",
                  schema: parameters(("query", "string", "Ce qu'il faut chercher", true),
                                     ("folder", "string", "Limiter à ce dossier (ex. ~/Downloads), facultatif", false)),
                  risk: .read,
@@ -157,8 +157,9 @@ enum FileTools {
             return found
         }.value
 
-        // On revérifie chaque résultat (secrets, dossiers), puis on trie du plus récent au plus ancien.
-        let urls = paths.compactMap { try? guardian.check($0).get() }
+        // On revérifie chaque résultat (secrets, dossiers), on écarte les entrailles des projets
+        // (.git, node_modules, dossiers de compilation…), puis on trie du plus récent au plus ancien.
+        let urls = paths.compactMap { try? guardian.check($0).get() }.filter { !isBuildClutter($0) }
         let dated = urls.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
             .sorted { $0.1 > $1.1 }
             .prefix(20)
@@ -168,6 +169,14 @@ enum FileTools {
         let lines = dated.map { describe($0.0) }
         return ToolResult(text: "\(urls.count) résultat(s), les \(dated.count) plus récents :\n" + lines.joined(separator: "\n"),
                           line: "🔍 \(urls.count) fichier\(urls.count > 1 ? "s" : "") trouvé\(urls.count > 1 ? "s" : "")")
+    }
+
+    /// Dossiers techniques qui noient les résultats de recherche (et n'intéressent jamais Daniil).
+    static let clutter: Set<String> = [".git", "node_modules", ".build", "build", "DerivedData", "Pods",
+                                        ".venv", "venv", "__pycache__", "dist", ".next", ".dart_tool", ".gradle", "target"]
+
+    static func isBuildClutter(_ url: URL) -> Bool {
+        url.pathComponents.contains(where: clutter.contains)
     }
 
     // MARK: - Lister

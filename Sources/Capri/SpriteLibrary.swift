@@ -33,17 +33,28 @@ final class SpriteLibrary {
         return CGFloat(mask.width) / CGFloat(mask.height)
     }
 
+    private(set) var skin: Skin = .saved
+
     init() {
+        load(skin)
+    }
+
+    /// Charge (ou recharge) les images d'un skin.
+    func load(_ skin: Skin) {
+        self.skin = skin
         let bundle = Self.resourceBundle()
         for pose in Pose.allCases {
-            guard let url = bundle.url(forResource: pose.rawValue, withExtension: "png", subdirectory: "Sprites"),
+            guard let url = bundle.url(forResource: pose.rawValue, withExtension: "png", subdirectory: skin.folder),
                   let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
                 NSLog("Capri : sprite introuvable : \(pose.rawValue).png")
                 continue
             }
             images[pose] = image
-            textures[pose] = SKTexture(cgImage: image)
+            let texture = SKTexture(cgImage: image)
+            // Le pixel art doit rester net quand on l'agrandit ; l'ancien skin, plus fin, est plus joli lissé.
+            texture.filteringMode = skin == .new ? .nearest : .linear
+            textures[pose] = texture
             masks[pose] = Self.alphaMask(of: image)
         }
     }

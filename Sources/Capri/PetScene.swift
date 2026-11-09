@@ -123,6 +123,11 @@ final class PetScene: SKScene {
         flip.xScale = facingSign * abs(flip.xScale)
     }
 
+    /// Après un changement de skin : remet la texture de la pose actuelle.
+    func reloadTextures() {
+        setTexture(for: currentPose)
+    }
+
     private func setTexture(for pose: Pose) {
         guard let texture = library.textures[pose] else { return }
         for node in [sprite, ghostMagenta, ghostCyan] { node.texture = texture }

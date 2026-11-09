@@ -1,0 +1,252 @@
+{
+ "cellWidth": 124,
+ "cellHeight": 124,
+ "clips": [
+  {
+   "name": "backflip",
+   "row": 0,
+   "frames": 10,
+   "fps": 12,
+   "loop": false,
+   "direction": "south"
+  },
+  {
+   "name": "cast",
+   "row": 1,
+   "frames": 6,
+   "fps": 10,
+   "loop": false,
+   "direction": "south"
+  },
+  {
+   "name": "confused",
+   "row": 2,
+   "frames": 8,
+   "fps": 6,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "crouch",
+   "row": 3,
+   "frames": 5,
+   "fps": 8,
+   "loop": false,
+   "direction": "south"
+  },
+  {
+   "name": "fall",
+   "row": 4,
+   "frames": 7,
+   "fps": 10,
+   "loop": false,
+   "direction": "south"
+  },
+  {
+   "name": "float",
+   "row": 5,
+   "frames": 8,
+   "fps": 6,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "get_up",
+   "row": 6,
+   "frames": 5,
+   "fps": 8,
+   "loop": false,
+   "direction": "south"
+  },
+  {
+   "name": "hacking",
+   "row": 7,
+   "frames": 8,
+   "fps": 8,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "handstand",
+   "row": 8,
+   "frames": 8,
+   "fps": 7,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "idle",
+   "row": 9,
+   "frames": 4,
+   "fps": 6,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "juggle",
+   "row": 10,
+   "frames": 7,
+   "fps": 9,
+   "loop": false,
+   "direction": "south"
+  },
+  {
+   "name": "jump",
+   "row": 11,
+   "frames": 7,
+   "fps": 10,
+   "loop": false,
+   "direction": "south"
+  },
+  {
+   "name": "lounge",
+   "row": 12,
+   "frames": 8,
+   "fps": 4,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "love",
+   "row": 13,
+   "frames": 8,
+   "fps": 6,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "peek",
+   "row": 14,
+   "frames": 8,
+   "fps": 5,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "pick_up",
+   "row": 15,
+   "frames": 5,
+   "fps": 8,
+   "loop": false,
+   "direction": "south"
+  },
+  {
+   "name": "pull",
+   "row": 16,
+   "frames": 6,
+   "fps": 8,
+   "loop": false,
+   "direction": "south"
+  },
+  {
+   "name": "run",
+   "row": 17,
+   "frames": 6,
+   "fps": 14,
+   "loop": true,
+   "direction": "east"
+  },
+  {
+   "name": "sit_curious",
+   "row": 18,
+   "frames": 8,
+   "fps": 5,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "sit_swing",
+   "row": 19,
+   "frames": 8,
+   "fps": 6,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "sleepy",
+   "row": 20,
+   "frames": 8,
+   "fps": 4,
+   "loop": true,
+   "direction": "south"
+  },
+  {
+   "name": "struggle",
+   "row": 21,
+   "frames": 6,
+   "fps": 10,
+   "loop": false,
+   "direction": "south"
+  },
+  {
+   "name": "walk",
+   "row": 22,
+   "frames": 6,
+   "fps": 10,
+   "loop": true,
+   "direction": "east"
+  },
+  {
+   "name": "walk_front",
+   "row": 23,
+   "frames": 6,
+   "fps": 10,
+   "loop": true,
+   "direction": "south"
+  }
+ ],
+ "poses": {
+  "float": {
+   "clip": "float",
+   "frame": 7
+  },
+  "lounge": {
+   "clip": "lounge",
+   "frame": 7
+  },
+  "sleepy": {
+   "clip": "sleepy",
+   "frame": 7
+  },
+  "sit_swing": {
+   "clip": "sit_swing",
+   "frame": 7
+  },
+  "sit_curious": {
+   "clip": "sit_curious",
+   "frame": 7
+  },
+  "confused": {
+   "clip": "confused",
+   "frame": 7
+  },
+  "love": {
+   "clip": "love",
+   "frame": 7
+  },
+  "peek": {
+   "clip": "peek",
+   "frame": 7
+  },
+  "hacking": {
+   "clip": "hacking",
+   "frame": 7
+  },
+  "handstand": {
+   "clip": "handstand",
+   "frame": 7
+  },
+  "struggle": {
+   "clip": "struggle",
+   "frame": 2
+  },
+  "pull": {
+   "clip": "pull",
+   "frame": 3
+  },
+  "juggle": {
+   "clip": "juggle",
+   "frame": 3
+  }
+ }
+}

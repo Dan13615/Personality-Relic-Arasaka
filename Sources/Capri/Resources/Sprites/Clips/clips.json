@@ -1,0 +1,218 @@
+[
+  {
+    "direction" : "south",
+    "fps" : 12,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 10,
+    "loop" : false,
+    "name" : "backflip"
+  },
+  {
+    "direction" : "south",
+    "fps" : 10,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 6,
+    "loop" : false,
+    "name" : "cast"
+  },
+  {
+    "direction" : "south",
+    "fps" : 6,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 8,
+    "loop" : true,
+    "name" : "confused"
+  },
+  {
+    "direction" : "south",
+    "fps" : 8,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 5,
+    "loop" : false,
+    "name" : "crouch"
+  },
+  {
+    "direction" : "south",
+    "fps" : 10,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 7,
+    "loop" : false,
+    "name" : "fall"
+  },
+  {
+    "direction" : "south",
+    "fps" : 6,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 8,
+    "loop" : true,
+    "name" : "float"
+  },
+  {
+    "direction" : "south",
+    "fps" : 8,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 5,
+    "loop" : false,
+    "name" : "get_up"
+  },
+  {
+    "direction" : "south",
+    "fps" : 8,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 8,
+    "loop" : true,
+    "name" : "hacking"
+  },
+  {
+    "direction" : "south",
+    "fps" : 7,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 8,
+    "loop" : true,
+    "name" : "handstand"
+  },
+  {
+    "direction" : "south",
+    "fps" : 6,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 4,
+    "loop" : true,
+    "name" : "idle"
+  },
+  {
+    "direction" : "south",
+    "fps" : 9,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 7,
+    "loop" : false,
+    "name" : "juggle"
+  },
+  {
+    "direction" : "south",
+    "fps" : 10,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 7,
+    "loop" : false,
+    "name" : "jump"
+  },
+  {
+    "direction" : "south",
+    "fps" : 4,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 8,
+    "loop" : true,
+    "name" : "lounge"
+  },
+  {
+    "direction" : "south",
+    "fps" : 6,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 8,
+    "loop" : true,
+    "name" : "love"
+  },
+  {
+    "direction" : "south",
+    "fps" : 5,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 8,
+    "loop" : true,
+    "name" : "peek"
+  },
+  {
+    "direction" : "south",
+    "fps" : 8,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 5,
+    "loop" : false,
+    "name" : "pick_up"
+  },
+  {
+    "direction" : "south",
+    "fps" : 8,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 6,
+    "loop" : false,
+    "name" : "pull"
+  },
+  {
+    "direction" : "east",
+    "fps" : 14,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 6,
+    "loop" : true,
+    "name" : "run"
+  },
+  {
+    "direction" : "south",
+    "fps" : 5,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 8,
+    "loop" : true,
+    "name" : "sit_curious"
+  },
+  {
+    "direction" : "south",
+    "fps" : 6,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 8,
+    "loop" : true,
+    "name" : "sit_swing"
+  },
+  {
+    "direction" : "south",
+    "fps" : 4,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 8,
+    "loop" : true,
+    "name" : "sleepy"
+  },
+  {
+    "direction" : "south",
+    "fps" : 10,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 6,
+    "loop" : false,
+    "name" : "struggle"
+  },
+  {
+    "direction" : "east",
+    "fps" : 10,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 6,
+    "loop" : true,
+    "name" : "walk"
+  },
+  {
+    "direction" : "south",
+    "fps" : 10,
+    "frameHeight" : 92,
+    "frameWidth" : 91,
+    "frames" : 6,
+    "loop" : true,
+    "name" : "walk_front"
+  }
+]

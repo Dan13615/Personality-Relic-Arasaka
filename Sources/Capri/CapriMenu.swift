@@ -89,6 +89,17 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         sizeItem.submenu = sizeMenu
         menu.addItem(sizeItem)
 
+        let skinItem = NSMenuItem(title: "Skin", action: nil, keyEquivalent: "")
+        let skinMenu = NSMenu()
+        for skin in Skin.allCases {
+            let entry = item(skin.menuTitle, #selector(chooseSkin(_:)))
+            entry.representedObject = skin.rawValue
+            entry.state = skin == controller.skin ? .on : .off
+            skinMenu.addItem(entry)
+        }
+        skinItem.submenu = skinMenu
+        menu.addItem(skinItem)
+
         menu.addItem(.separator())
         menu.addItem(item("Quitter Capri", #selector(quit), key: "q"))
     }
@@ -214,6 +225,11 @@ final class CapriMenu: NSObject, NSMenuDelegate {
     }
     @objc private func toggleSleep() { controller.toggleSleep() }
     @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func chooseSkin(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let skin = Skin(rawValue: raw) else { return }
+        controller.setSkin(skin)
+    }
 
     @objc private func chooseSize(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let size = PetSize(rawValue: raw) else { return }

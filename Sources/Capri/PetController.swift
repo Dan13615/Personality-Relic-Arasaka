@@ -863,6 +863,18 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         }
     }
 
+    var skin: Skin { library.skin }
+
+    /// Menu « Skin » : change l'apparence sans redémarrer.
+    func setSkin(_ skin: Skin) {
+        guard skin != library.skin else { return }
+        Skin.saved = skin
+        library.load(skin)
+        scene.reloadTextures()
+        applySize()   // le format du canevas change d'un skin à l'autre
+        log.notice("Skin : \(skin.rawValue, privacy: .public)")
+    }
+
     func setSize(_ newSize: PetSize) {
         size = newSize
         PetSize.saved = newSize

@@ -16,7 +16,7 @@ struct CapriSettings: Codable {
 
     // MARK: Pouvoirs (étape 3)
     /// Dossiers que Capri peut fouiller et lire (jamais modifier).
-    var allowedFolders: [String] = ["~/Desktop", "~/Documents", "~/Downloads"]
+    var allowedFolders: [String] = ["~/Desktop", "~/Documents", "~/Downloads", "~/Project"]
     /// Décisions pour les Raccourcis : nom → "always" ou "never".
     var shortcutDecisions: [String: String] = [:]
     /// Moteur de recherche du navigateur de Capri ({q} = la recherche).
