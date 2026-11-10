@@ -9,7 +9,8 @@ import Foundation
 final class ClaudeBrain: ChatBrain {
     var displayName: String { "Claude" }
 
-    private let settings: CapriSettings
+    /// Les réglages sont relus à chaque message : modèle et effort changent dès le message suivant.
+    private let settings: () -> CapriSettings
     /// L'identifiant de la conversation en cours, renvoyé par Claude. `nil` = nouvelle conversation.
     private var sessionID: String?
     /// L'historique, rejoué à chaque message (voir `prompt(for:)`).
@@ -19,7 +20,7 @@ final class ClaudeBrain: ChatBrain {
     /// Vrai quand un outil de Capri travaille : le chien de garde patiente (ex. confirmation d'un Raccourci).
     var isToolRunning: () -> Bool = { false }
 
-    init(settings: CapriSettings) {
+    init(settings: @escaping () -> CapriSettings) {
         self.settings = settings
     }
 
@@ -57,7 +58,7 @@ final class ClaudeBrain: ChatBrain {
             "--system-prompt-snapshot", "off",   // relit le prompt à chaque message (date, heure, persona modifiée)
             "--setting-sources", "",             // ni tes réglages ni ceux d'un projet
             "--disable-slash-commands",
-            "--model", settings.claudeModel,
+            "--model", settings().claudeModel,
         ]
         if withPowers {
             args += [
@@ -77,6 +78,9 @@ final class ClaudeBrain: ChatBrain {
         } else {
             args += ["--tools", "", "--strict-mcp-config"]   // discussion seule
         }
+        // Effort : seulement si choisi dans le menu (sinon, celui par défaut de claude).
+        let effort = settings().claudeEffort
+        if !effort.isEmpty { args += ["--effort", effort] }
         // Sans pouvoirs, on peut reprendre la session. Avec, on rejoue l'historique (voir prompt(for:)).
         if !withPowers, let sessionID {
             args += ["--resume", sessionID]
@@ -126,7 +130,7 @@ final class ClaudeBrain: ChatBrain {
 
     private func run(message: String, systemPrompt: String,
                      continuation: AsyncThrowingStream<BrainEvent, Error>.Continuation) async throws {
-        guard let executable = ClaudeLocator.find(settings: settings) else { throw BrainError.claudeNotFound }
+        guard let executable = ClaudeLocator.find(settings: settings()) else { throw BrainError.claudeNotFound }
 
         let process = Process()
         process.executableURL = executable
@@ -144,7 +148,7 @@ final class ClaudeBrain: ChatBrain {
         // Chien de garde : si rien ne sort pendant trop longtemps, on arrête tout.
         var lastOutput = Date()
         var timedOut = false
-        let timeout = settings.timeoutSeconds
+        let timeout = settings().timeoutSeconds
         let isToolRunning = self.isToolRunning
         let watchdog = Task { @MainActor in
             while !Task.isCancelled {

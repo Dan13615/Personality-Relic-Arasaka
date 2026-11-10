@@ -89,6 +89,13 @@ suivant). Sinon l'entrée affiche « (non installé) ».
   local… » s'affiche) ; Capri le précharge dès que tu ouvres la bulle.
 - Si le modèle choisi n'est pas installé et qu'il n'y en a qu'un, elle bascule dessus toute seule.
 
+### Modèle Claude et effort
+
+Menu → **Cerveau → Modèle Claude** : la liste vient de ton programme `claude` (les modèles de ton
+compte, relus au démarrage de Capri ; rien n'est écrit en dur). **Cerveau → Effort** : « Par défaut »
+ou un des niveaux que le modèle choisi accepte (Haiku n'en a pas). Les deux valent dès le message
+suivant. Sonnet reste le défaut : il répond vite (premiers mots en ~2 s).
+
 ### Réglages
 
 Le fichier `~/Library/Application Support/Capri/settings.json` (créé au premier lancement) :

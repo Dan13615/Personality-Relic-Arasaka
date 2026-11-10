@@ -45,10 +45,13 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         let brainItem = NSMenuItem(title: "Cerveau", action: nil, keyEquivalent: "")
         let brainMenu = NSMenu()
         brainMenu.autoenablesItems = false
-        let claude = item("Claude (\(controller.settings.claudeModel))", #selector(chooseBrain(_:)))
+        let claudeName = controller.claudeModels.first { $0.value == controller.settings.claudeModel }?.displayName ?? controller.settings.claudeModel
+        let claude = item("Claude (\(claudeName))", #selector(chooseBrain(_:)))
         claude.representedObject = "claude"
         claude.state = controller.activeBrain is ClaudeBrain ? .on : .off
         brainMenu.addItem(claude)
+        addClaudeItems(to: brainMenu)
+        brainMenu.addItem(.separator())
         // Tout vient de ce qui est vraiment installé : Ollama lancé, et ses modèles (`ollama list`).
         let models = OllamaBrain.installedModelsNow()
         let ollamaInstalled = models != nil
@@ -246,6 +249,61 @@ final class CapriMenu: NSObject, NSMenuDelegate {
     @objc private func newConversation() { controller.newConversation() }
     @objc private func editPersona() { controller.editPersona() }
     @objc private func toggleCalm() { controller.toggleCalm() }
+
+    /// « Modèle Claude » et « Effort » : la liste vient de ton programme `claude`, rien n'est écrit en dur.
+    private func addClaudeItems(to menu: NSMenu) {
+        let models = controller.claudeModels
+        let current = controller.settings.claudeModel
+        let modelItem = NSMenuItem(title: "Modèle Claude", action: nil, keyEquivalent: "")
+        let modelMenu = NSMenu()
+        modelMenu.autoenablesItems = false
+        if models.isEmpty {
+            let wait = NSMenuItem(title: "Liste en cours de chargement…", action: nil, keyEquivalent: "")
+            wait.isEnabled = false
+            modelMenu.addItem(wait)
+        }
+        for model in models {
+            let entry = item(model.displayName, #selector(chooseClaudeModel(_:)))
+            entry.representedObject = model.value
+            entry.toolTip = model.description
+            entry.state = model.value == current ? .on : .off
+            modelMenu.addItem(entry)
+        }
+        modelItem.submenu = modelMenu
+        menu.addItem(modelItem)
+
+        let effortItem = NSMenuItem(title: "Effort", action: nil, keyEquivalent: "")
+        let effortMenu = NSMenu()
+        effortMenu.autoenablesItems = false
+        let efforts = models.first { $0.value == current }?.efforts ?? []
+        if efforts.isEmpty {
+            let none = NSMenuItem(title: "Non réglable avec ce modèle", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            effortMenu.addItem(none)
+        } else {
+            let names = ["low": "Bas", "medium": "Moyen", "high": "Élevé", "xhigh": "Très élevé", "max": "Maximum"]
+            let byDefault = item("Par défaut", #selector(chooseClaudeEffort(_:)))
+            byDefault.representedObject = ""
+            byDefault.state = controller.settings.claudeEffort.isEmpty ? .on : .off
+            effortMenu.addItem(byDefault)
+            for effort in efforts {
+                let entry = item(names[effort].map { "\($0) (\(effort))" } ?? effort, #selector(chooseClaudeEffort(_:)))
+                entry.representedObject = effort
+                entry.state = effort == controller.settings.claudeEffort ? .on : .off
+                effortMenu.addItem(entry)
+            }
+        }
+        effortItem.submenu = effortMenu
+        menu.addItem(effortItem)
+    }
+
+    @objc private func chooseClaudeModel(_ sender: NSMenuItem) {
+        if let model = sender.representedObject as? String { controller.setClaudeModel(model) }
+    }
+
+    @objc private func chooseClaudeEffort(_ sender: NSMenuItem) {
+        if let effort = sender.representedObject as? String { controller.setClaudeEffort(effort) }
+    }
 
     @objc private func chooseOllamaModel(_ sender: NSMenuItem) {
         guard let model = sender.representedObject as? String else { return }

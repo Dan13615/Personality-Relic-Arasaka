@@ -19,7 +19,9 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
 
     // MARK: Discussion (étape 2)
     private(set) var settings = CapriSettings.load()
-    private lazy var claudeBrain = ClaudeBrain(settings: settings)
+    private lazy var claudeBrain = ClaudeBrain { [unowned self] in self.settings }
+    /// Les modèles Claude de ton compte, d'après ton programme `claude` (rafraîchis au démarrage).
+    private(set) var claudeModels: [ClaudeModelInfo] = ClaudeCatalog.cached()
     private lazy var ollamaBrain: OllamaBrain = {
         let brain = OllamaBrain { [unowned self] in self.settings }
         // Modèle absent et un seul installé : on retient ce choix.
@@ -486,6 +488,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         chat.onClose = { [weak self] in self?.machine.chatClosed() }
         hotKey = HotKey { [weak self] in self?.toggleChat() }
         refreshOllama()
+        refreshClaudeModels()
     }
 
     func toggleChat() {
@@ -508,6 +511,29 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     var activeBrain: ChatBrain {
         // (Ollama doit répondre ET avoir au moins un modèle téléchargé.)
         settings.brain == "ollama" && !(ollamaModels ?? []).isEmpty ? ollamaBrain : claudeBrain
+    }
+
+    /// Menu « Modèle Claude » : s'applique dès le prochain message.
+    /// Si l'effort choisi n'existe pas pour ce modèle, on revient à l'effort par défaut.
+    func setClaudeModel(_ model: String) {
+        settings.claudeModel = model
+        let efforts = claudeModels.first { $0.value == model }?.efforts ?? []
+        if !efforts.contains(settings.claudeEffort) { settings.claudeEffort = "" }
+        settings.save()
+        log.notice("Modèle Claude : \(model, privacy: .public)")
+    }
+
+    /// Menu « Effort » ("" = par défaut).
+    func setClaudeEffort(_ effort: String) {
+        settings.claudeEffort = effort
+        settings.save()
+    }
+
+    /// Redemande la liste des modèles à `claude` (en arrière-plan).
+    func refreshClaudeModels() {
+        Task { @MainActor in
+            if let models = await ClaudeCatalog.refresh(settings: settings), !models.isEmpty { claudeModels = models }
+        }
     }
 
     /// Menu « Modèle Ollama » : s'applique dès le prochain message.
@@ -628,7 +654,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             local.onModelSwitched = { [weak self] model in self?.setOllamaModel(model) }
             brain = local
         } else {
-            let claude = ClaudeBrain(settings: settings)
+            let claude = ClaudeBrain { [unowned self] in self.settings }
             claude.isToolRunning = { [weak self] in (self?.registry.activeCalls ?? 0) > 0 }
             brain = claude
         }

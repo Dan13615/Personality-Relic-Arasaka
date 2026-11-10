@@ -36,7 +36,7 @@ enum SelfTest {
         if settings.brain == "ollama" {
             brain = OllamaBrain { settings }
         } else {
-            let claude = ClaudeBrain(settings: settings)
+            let claude = ClaudeBrain { settings }
             claude.withPowers = false
             brain = claude
         }
@@ -83,7 +83,7 @@ import UniformTypeIdentifiers
 @MainActor
 enum UIRender {
     static func run(directory: String) {
-        let model = ChatModel { ClaudeBrain(settings: CapriSettings()) }
+        let model = ChatModel { ClaudeBrain { CapriSettings() } }
         model.messages = [
             .init(role: .user, text: "Mets-moi un rappel dans 20 minutes pour sortir le linge"),
             .init(role: .action, text: "📅 Je note « Sortir le linge »…", isRunning: true),

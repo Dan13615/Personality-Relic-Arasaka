@@ -7,6 +7,8 @@ struct CapriSettings: Codable {
     var brain: String = "claude"
     /// Alias de modèle pour Claude Code : "sonnet" (par défaut, le plus rapide à répondre) ou "haiku", "opus"…
     var claudeModel: String = "sonnet"
+    /// Effort pour Claude (low, medium, high…). Vide = celui par défaut du programme `claude`.
+    var claudeEffort: String = ""
     /// Chemin du programme `claude`, si on ne le trouve pas tout seul.
     var claudePath: String?
     /// Modèle Ollama choisi dans le menu (un nom de `ollama list`). Vide = pas encore choisi :
@@ -44,6 +46,7 @@ struct CapriSettings: Codable {
         let d = CapriSettings()
         brain = try c.decodeIfPresent(String.self, forKey: .brain) ?? d.brain
         claudeModel = try c.decodeIfPresent(String.self, forKey: .claudeModel) ?? d.claudeModel
+        claudeEffort = try c.decodeIfPresent(String.self, forKey: .claudeEffort) ?? d.claudeEffort
         claudePath = try c.decodeIfPresent(String.self, forKey: .claudePath)
         ollamaModel = try c.decodeIfPresent(String.self, forKey: .ollamaModel) ?? d.ollamaModel
         ollamaContext = try c.decodeIfPresent(Int.self, forKey: .ollamaContext) ?? d.ollamaContext
