@@ -496,7 +496,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             machine.chatOpened()
             chat.open(near: spriteRect, on: screen)
             // Cerveau local : on charge le modèle en mémoire dès l'ouverture, pour gagner du temps.
-            if activeBrain is OllamaBrain { OllamaBrain.preload(settings.ollamaModel) }
+            if activeBrain is OllamaBrain, !settings.ollamaModel.isEmpty { OllamaBrain.preload(settings.ollamaModel) }
         }
     }
 
@@ -506,7 +506,8 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
 
     /// Le cerveau utilisé : Ollama seulement s'il est choisi ET disponible, sinon Claude.
     var activeBrain: ChatBrain {
-        settings.brain == "ollama" && ollamaModels != nil ? ollamaBrain : claudeBrain
+        // (Ollama doit répondre ET avoir au moins un modèle téléchargé.)
+        settings.brain == "ollama" && !(ollamaModels ?? []).isEmpty ? ollamaBrain : claudeBrain
     }
 
     /// Menu « Modèle Ollama » : s'applique dès le prochain message.

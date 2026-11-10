@@ -9,8 +9,9 @@ struct CapriSettings: Codable {
     var claudeModel: String = "sonnet"
     /// Chemin du programme `claude`, si on ne le trouve pas tout seul.
     var claudePath: String?
-    /// Modèle Ollama (voir `ollama list`).
-    var ollamaModel: String = "llama3.2"
+    /// Modèle Ollama choisi dans le menu (un nom de `ollama list`). Vide = pas encore choisi :
+    /// aucun nom de modèle n'est écrit en dur dans l'app.
+    var ollamaModel: String = ""
     /// Taille du contexte Ollama, en jetons (sinon 4096 par défaut : sa personnalité serait tronquée).
     var ollamaContext: Int = 8192
     /// Délai max sans aucune sortie du cerveau, en secondes.

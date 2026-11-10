@@ -97,7 +97,7 @@ Le fichier `~/Library/Application Support/Capri/settings.json` (créé au premie
 {
   "brain" : "claude",          // ou "ollama"
   "claudeModel" : "sonnet",    // "sonnet" répond en ~2 s ; "haiku" ~3-4 s ; "opus" plus lent
-  "ollamaModel" : "llama3.2",  // un modèle de `ollama list`
+  "ollamaModel" : "",          // choisi dans le menu parmi `ollama list`
   "timeoutSeconds" : 60,       // délai max sans réponse
   "allowedFolders" : ["~/Desktop", "~/Documents", "~/Downloads"],
   "searchURL" : "https://duckduckgo.com/?q={q}",

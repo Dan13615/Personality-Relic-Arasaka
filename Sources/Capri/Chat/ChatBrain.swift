@@ -51,7 +51,9 @@ enum BrainError: LocalizedError {
         case .ollamaModelMissing(let requested, let installed):
             return installed.isEmpty
                 ? "Mon cerveau local est vide : aucun modèle installé dans Ollama (« \(requested) » introuvable)."
-                : "Je ne trouve pas le modèle « \(requested) ». Choisis-en un dans mon menu → Cerveau → Modèle Ollama."
+                : requested.isEmpty
+                    ? "Choisis d'abord mon cerveau local dans mon menu → Cerveau → Modèle Ollama."
+                    : "Je ne trouve pas le modèle « \(requested) ». Choisis-en un dans mon menu → Cerveau → Modèle Ollama."
         }
     }
 
@@ -70,7 +72,7 @@ enum BrainError: LocalizedError {
             return detail
         case .ollamaModelMissing(_, let installed):
             return installed.isEmpty
-                ? "Installe un modèle avec `ollama pull <nom>`, puis réessaie."
+                ? "Aucun modèle : installe-en un avec `ollama pull <nom>`, puis réessaie."
                 : "Modèles installés : \(installed.joined(separator: ", "))."
         }
     }

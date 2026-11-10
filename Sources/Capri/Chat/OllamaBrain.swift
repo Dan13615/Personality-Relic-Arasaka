@@ -63,6 +63,11 @@ final class OllamaBrain: ChatBrain {
         return models.compactMap { $0["name"] as? String }.sorted()
     }
 
+    /// Un modèle « cloud » d'Ollama (il tourne chez Ollama, pas sur le Mac) : nom en « -cloud » / « :cloud ».
+    nonisolated static func isCloud(_ name: String) -> Bool {
+        name.hasSuffix(":cloud") || name.contains("-cloud")
+    }
+
     /// Le modèle est-il déjà chargé en mémoire ? (sinon, le premier message prend du temps)
     static func isLoaded(_ model: String) async -> Bool {
         var request = URLRequest(url: baseURL.appendingPathComponent("api/ps"))
@@ -104,7 +109,7 @@ final class OllamaBrain: ChatBrain {
                      continuation: AsyncThrowingStream<BrainEvent, Error>.Continuation) async throws {
         var model = settings().ollamaModel
 
-        // Modèle demandé absent : un seul installé → on bascule dessus ; sinon, message clair.
+        // Modèle pas choisi ou absent : un seul installé → on bascule dessus ; sinon, message clair.
         if let installed = await Self.installedModels(), !installed.contains(model) {
             if installed.count == 1 {
                 model = installed[0]

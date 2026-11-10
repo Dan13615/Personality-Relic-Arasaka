@@ -49,26 +49,34 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         claude.representedObject = "claude"
         claude.state = controller.activeBrain is ClaudeBrain ? .on : .off
         brainMenu.addItem(claude)
-        let ollamaInstalled = controller.ollamaModels != nil
-        let ollama = item(ollamaInstalled ? "Ollama (\(controller.settings.ollamaModel))" : "Ollama (non installé)",
-                          #selector(chooseBrain(_:)))
+        // Tout vient de ce qui est vraiment installé : Ollama lancé, et ses modèles (`ollama list`).
+        let models = OllamaBrain.installedModelsNow()
+        let ollamaInstalled = models != nil
+        let hasModels = !(models ?? []).isEmpty
+        let current = controller.settings.ollamaModel
+        let ollamaTitle: String
+        if !ollamaInstalled { ollamaTitle = "Ollama (non installé)" }
+        else if !hasModels { ollamaTitle = "Ollama (aucun modèle)" }
+        else if models!.contains(current) { ollamaTitle = "Ollama (\(current))" }
+        else { ollamaTitle = "Ollama" }
+        let ollama = item(ollamaTitle, #selector(chooseBrain(_:)))
         ollama.representedObject = "ollama"
-        ollama.isEnabled = ollamaInstalled
+        ollama.isEnabled = hasModels
         ollama.state = controller.activeBrain is OllamaBrain ? .on : .off
         brainMenu.addItem(ollama)
 
         // Les modèles installés, lus à chaque ouverture du menu ; le modèle choisi est coché.
-        if ollamaInstalled, let models = OllamaBrain.installedModelsNow() {
+        if let models {
             let modelItem = NSMenuItem(title: "Modèle Ollama", action: nil, keyEquivalent: "")
             let modelMenu = NSMenu()
             modelMenu.autoenablesItems = false
             if models.isEmpty {
-                let none = NSMenuItem(title: "Aucun modèle (ollama pull …)", action: nil, keyEquivalent: "")
+                let none = NSMenuItem(title: "Aucun modèle : installe-en un avec ollama pull", action: nil, keyEquivalent: "")
                 none.isEnabled = false
                 modelMenu.addItem(none)
             }
             for model in models {
-                let entry = item(model, #selector(chooseOllamaModel(_:)))
+                let entry = item(OllamaBrain.isCloud(model) ? "\(model) (cloud)" : model, #selector(chooseOllamaModel(_:)))
                 entry.representedObject = model
                 entry.state = model == controller.settings.ollamaModel ? .on : .off
                 modelMenu.addItem(entry)
