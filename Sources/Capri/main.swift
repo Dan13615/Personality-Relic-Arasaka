@@ -65,6 +65,9 @@ MainActor.assumeIsolated {
         ListenSelfTest.run(file: index + 1 < arguments.count ? arguments[index + 1] : nil)
         dispatchMain()
     }
+    if arguments.contains("--dev-selftest") {
+        DevSelfTest.run()
+    }
     if arguments.contains("--voice-selftest") {
         VoiceSelfTest.run()
     }

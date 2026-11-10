@@ -660,6 +660,11 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
                                                   guard let self, !self.settings.connectorAlways.contains(name) else { return }
                                                   self.settings.connectorAlways.append(name)
                                                   self.settings.save()
+                                              },
+                                              rememberDev: { [weak self] key in
+                                                  guard let self, !self.settings.devAlways.contains(key) else { return }
+                                                  self.settings.devAlways.append(key)
+                                                  self.settings.save()
                                               })])
         browser.model.searchURL = { [unowned self] in self.settings.searchURL }
         calendar.saveCalendarID = { [weak self] id in
@@ -701,6 +706,17 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             moveWindow()
             machine.dragEnded()
             send(["ok": true])
+        case "debug-approve":
+            // Test : la décision du portier de dev, avec une fausse bulle qui note les choix et répond.
+            let tool = request["tool"] as? String ?? "Bash"
+            let input = request["input"] as? [String: Any] ?? [:]
+            let answer = request["answer"] as? String ?? "Refuser"
+            var offered: [String] = []
+            var asked = ""
+            let result = await DevGate.decide(tool: tool, input: input, always: settings.devAlways,
+                                              ask: { question, choices in asked = question; offered = choices; return answer },
+                                              remember: { _ in })
+            send(["allow": result.allow, "line": result.line, "question": asked, "choices": offered])
         case "debug-state":
             send(["state": String(describing: machine.state), "feet": [feet.x, feet.y],
                   "window": NSStringFromRect(panel.frame), "screen": panel.screen?.localizedName ?? "?",
@@ -902,6 +918,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     /// Menu « Autorisations… » : retire un outil autorisé « toujours ».
     func revokeConnector(_ name: String) {
         settings.connectorAlways.removeAll { $0 == name }
+        settings.devAlways.removeAll { $0 == name }
         settings.save()
     }
 

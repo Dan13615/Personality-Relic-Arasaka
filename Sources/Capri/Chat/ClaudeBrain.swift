@@ -75,6 +75,7 @@ final class ClaudeBrain: ChatBrain {
                 // Tout le reste (les connecteurs) demande à notre portier, qui décide ou te demande.
                 "--permission-prompt-tool", "mcp__capri__approve",
             ]
+            if settings().devPowers { args += devArguments }
         } else {
             args += ["--tools", "", "--strict-mcp-config"]   // discussion seule
         }
@@ -109,6 +110,55 @@ final class ClaudeBrain: ChatBrain {
         Nouveau message de Daniil :
         \(message)
         """
+    }
+
+    // MARK: - Pouvoirs de développeuse
+
+    /// Les secrets, toujours interdits (lecture et écriture), pour les outils comme pour les commandes.
+    static let secretPaths = ["~/.ssh", "~/.aws", "~/.gnupg", "~/.claude", "~/.kube", "~/.docker", "~/.azure",
+                              "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.git-credentials", "~/Library/Keychains",
+                              "~/Library/Application Support/Google/Chrome", "~/Library/Application Support/Firefox",
+                              "~/Library/Safari", "~/Library/Cookies"]
+
+    /// Ses outils de développeuse dans ~/Project, avec le bac à sable de Claude Code pour les commandes.
+    /// Chaque écriture ou commande passe par le portier `approve` (voir DevGate.swift).
+    private var devArguments: [String] {
+        let project = FileGuard.resolve("~/Project").path
+        let secretFiles = ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*.p12", "**/id_rsa*", "**/id_ed25519*", "**/credentials"]
+        var deny: [String] = []
+        // (Claude Code ajoute ces règles au bac à sable des commandes. ~/.gnupg n'y est pas : git en a
+        //  besoin pour signer tes commits. Les outils de fichiers ne peuvent quand même pas y toucher,
+        //  le portier refuse tout ce qui est hors de ~/Project.)
+        for path in Self.secretPaths where path != "~/.gnupg" { deny += ["Read(\(path)/**)", "Edit(\(path)/**)"] }
+        for pattern in secretFiles { deny += ["Read(\(pattern))", "Edit(\(pattern))"] }
+        let settings: [String: Any] = [
+            "permissions": ["deny": deny],
+            "sandbox": [
+                "enabled": true,
+                "autoAllowBashIfSandboxed": false,     // chaque commande passe quand même par la carte
+                "allowUnsandboxedCommands": false,     // pas d'échappatoire hors du bac à sable…
+                "excludedCommands": ["git push"],      // …sauf git push (il lui faut ta clé SSH), toujours confirmé
+                // ~/.gnupg reste lisible par les commandes (pas par les outils de fichiers) : git signe
+                // tes commits avec GPG, via l'agent gpg. Tes clés restent protégées par leur phrase secrète.
+                // (gpg y écrit aussi ses fichiers de verrou : on l'autorise, seulement là.)
+                "filesystem": ["denyRead": Self.secretPaths.filter { $0 != "~/.gnupg" },
+                               "allowWrite": [FileGuard.resolve("~/.gnupg").path]],
+                "network": ["allowedDomains": ["github.com", "*.github.com", "*.githubusercontent.com",
+                                               "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"],
+                            // Les prises de gpg (agent et trousseau keyboxd), pour signer les commits.
+                            "allowUnixSockets": ["S.gpg-agent", "S.keyboxd"].map { FileGuard.resolve("~/.gnupg").path + "/" + $0 }],
+            ],
+        ]
+        let json = (try? JSONSerialization.data(withJSONObject: settings)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        // Lecture seule de git : autorisée d'office (pas de carte).
+        let readOnlyGit = ["git status", "git diff", "git log", "git show", "git branch"]
+            .flatMap { ["Bash(\($0))", "Bash(\($0) *)"] }
+        return [
+            "--tools", "WebSearch,WebFetch,ToolSearch,Read,Edit,Write,MultiEdit,Glob,Grep,Bash",
+            "--add-dir", project,                       // elle peut travailler dans tous tes projets
+            "--settings", json,
+            "--allowedTools", readOnlyGit.joined(separator: ","),
+        ]
     }
 
     // MARK: - Réponse

@@ -264,6 +264,28 @@ Comment ça marche : `claude` charge les connecteurs de ton compte (on n'utilise
 décide ou te demande. Chaque message lance un `claude` neuf, avec la conversation récente rejouée :
 dans une session reprise (`--resume`), Claude croyait les connecteurs déconnectés.
 
+### Ses pouvoirs de développeuse (dans ~/Project)
+
+Dis-lui dans quel projet travailler (« dans EIP, corrige… », « commite ça »…) : elle lit le code,
+le modifie et lance des commandes (git, compilation, tests) dans `~/Project`, avec les outils de
+Claude Code (Read, Edit, Write, Glob, Grep, Bash). Les commandes tournent dans le **bac à sable** de
+Claude Code : elles n'écrivent que dans `~/Project` (et le dossier temporaire), ne lisent pas tes
+secrets, et ne sortent sur le réseau que vers GitHub, npm et PyPI.
+
+| Action | Ce qui se passe |
+|---|---|
+| Lire, chercher dans ~/Project ; `git status`, `diff`, `log`, `show`, `branch` | automatique |
+| Modifier un fichier | carte avec le fichier et un court diff ; « Toujours » possible **par projet** |
+| Lancer une commande | carte avec la commande complète ; « Toujours » possible **par début de commande** (`git commit`, `npm test`, `swift build`…), jamais pour tout |
+| `git push`, `rm`, `reset --hard`, `clean`, suppression de branche, `--force`, réécriture d'historique, installations (brew, npm -g, pip…), chemins hors de ~/Project | carte **à chaque fois**, sans « Toujours » |
+| `sudo`, fichiers secrets (.env, clés, ~/.ssh…), fichiers hors de ~/Project | refusé |
+
+Sans réponse en 2 min : refusé. Les « Toujours » se retirent dans le menu « Autorisations… ».
+Les textes longs (diffs, commandes) se replient dans la bulle (« Voir tout »).
+Tes commits restent signés avec ta clé GPG (le bac à sable laisse git parler à ton agent gpg).
+Elle ne pousse jamais sans que tu le demandes, et ne commite jamais de secrets.
+Pour couper ces pouvoirs : `"devPowers" : false` dans settings.json.
+
 ### Les autorisations macOS
 
 La première fois qu'elle en a besoin, macOS demande pour « Capri » : l'accès à l'agenda, et à

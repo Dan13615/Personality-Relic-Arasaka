@@ -163,7 +163,7 @@ final class CapriMenu: NSObject, NSMenuDelegate {
     private func permissionsMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let always = controller.settings.connectorAlways
+        let always = controller.settings.connectorAlways + controller.settings.devAlways
         if always.isEmpty {
             let empty = NSMenuItem(title: "Aucune autorisation permanente", action: nil, keyEquivalent: "")
             empty.isEnabled = false
@@ -173,8 +173,14 @@ final class CapriMenu: NSObject, NSMenuDelegate {
             hint.isEnabled = false
             menu.addItem(hint)
             for name in always {
-                let (service, action) = ConnectorGate.parse(name)
-                let entry = item("✓ \(service) · \(action.replacingOccurrences(of: "_", with: " "))", #selector(revokeConnector(_:)))
+                let title: String
+                if name.hasPrefix("bash:") { title = "✓ Commande « \(name.dropFirst(5)) »" }
+                else if name.hasPrefix("edit:") { title = "✓ Modifier les fichiers de \(name.dropFirst(5))" }
+                else {
+                    let (service, action) = ConnectorGate.parse(name)
+                    title = "✓ \(service) · \(action.replacingOccurrences(of: "_", with: " "))"
+                }
+                let entry = item(title, #selector(revokeConnector(_:)))
                 entry.representedObject = name
                 menu.addItem(entry)
             }

@@ -283,16 +283,38 @@ struct MessageRow: View {
         case .notice:
             // Une question ou une notification : encadré néon, avec ses boutons.
             VStack(alignment: .leading, spacing: 8) {
-                Text(message.text)
-                    .font(Theme.mono(12))
-                    .foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: false, vertical: true)
+                FoldableText(text: message.text)
                 ButtonRow(buttons: message.buttons)
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 8).fill(Theme.magenta.opacity(0.12)))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.magenta.opacity(0.7), lineWidth: 1))
+        }
+    }
+}
+
+/// Un texte long (diff, commande, journal) replié après 12 lignes, avec « Voir tout ».
+struct FoldableText: View {
+    let text: String
+    @State private var expanded = false
+    private let limit = 12
+
+    var body: some View {
+        let lines = text.components(separatedBy: "\n")
+        let shown = expanded || lines.count <= limit ? text : lines.prefix(limit).joined(separator: "\n")
+        VStack(alignment: .leading, spacing: 4) {
+            Text(shown)
+                .font(Theme.mono(lines.count > 3 ? 10.5 : 12))
+                .foregroundStyle(Theme.text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if lines.count > limit {
+                Button(expanded ? "▴ Replier" : "▾ Voir tout (\(lines.count) lignes)") { expanded.toggle() }
+                    .buttonStyle(.plain)
+                    .font(Theme.mono(10, .semibold))
+                    .foregroundStyle(Theme.green)
+            }
         }
     }
 }

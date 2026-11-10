@@ -42,6 +42,10 @@ struct CapriSettings: Codable {
     var voiceID: String = ""
     /// Outils de connecteurs autorisés « toujours » (révocables dans le menu « Autorisations… »).
     var connectorAlways: [String] = []
+    /// Pouvoirs de développeuse dans ~/Project (lire, modifier, git, commandes) — avec confirmations.
+    var devPowers: Bool = true
+    /// Autorisations « toujours » de dev : "bash:git commit", "edit:EIP"… (révocables dans « Autorisations… »).
+    var devAlways: [String] = []
 
     // Lecture tolérante : un réglage absent du fichier garde sa valeur par défaut.
     init() {}
@@ -66,6 +70,8 @@ struct CapriSettings: Codable {
         voiceEnabled = try c.decodeIfPresent(Bool.self, forKey: .voiceEnabled) ?? d.voiceEnabled
         voiceID = try c.decodeIfPresent(String.self, forKey: .voiceID) ?? d.voiceID
         connectorAlways = try c.decodeIfPresent([String].self, forKey: .connectorAlways) ?? d.connectorAlways
+        devPowers = try c.decodeIfPresent(Bool.self, forKey: .devPowers) ?? d.devPowers
+        devAlways = try c.decodeIfPresent([String].self, forKey: .devAlways) ?? d.devAlways
     }
 
     // MARK: Fichiers

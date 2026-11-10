@@ -225,9 +225,11 @@ final class ChatModel: ObservableObject, ToolObserver {
 
     func askChoice(_ question: String, choices: [String], timeout: TimeInterval?) async -> String? {
         if var answers = scriptedAnswers {
-            let answer = answers.isEmpty ? nil : answers.removeFirst()
+            // Mode test : « Toujours » choisit l'option « Toujours… » proposée (s'il y en a une).
+            var answer = answers.isEmpty ? nil : answers.removeFirst()
+            if answer == "Toujours" { answer = choices.first { $0.hasPrefix("Toujours") } ?? "Autoriser une fois" }
             scriptedAnswers = answers
-            messages.append(Message(role: .notice, text: question + "\n→ réponse du test : \(answer ?? "aucune")"))
+            messages.append(Message(role: .notice, text: question + "\n[choix proposés : \(choices.joined(separator: " / "))]\n→ réponse du test : \(answer ?? "aucune")"))
             return answer
         }
         onMood(.curieuse)   // elle attend ta réponse, l'air interrogateur

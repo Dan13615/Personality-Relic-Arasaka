@@ -84,14 +84,17 @@ enum ConnectorGate {
     }
 
     static func tool(registry: ToolRegistry, settings: @escaping () -> CapriSettings,
-                     remember: @escaping (String) -> Void) -> Tool {
+                     remember: @escaping (String) -> Void,
+                     rememberDev: @escaping (String) -> Void = { _ in }) -> Tool {
         Tool(name: "approve",
              description: "Usage interne de Capri (demande d'autorisation). Ne jamais appeler directement.",
              schema: parameters(("tool_name", "string", "Outil demandé", true),
                                 ("input", "object", "Ses paramètres", true)),
              risk: .read,
              startLine: { args in
-                 let (service, action) = parse(args.string("tool_name") ?? "?")
+                 let name = args.string("tool_name") ?? "?"
+                 if DevGate.handles(name) { return DevGate.startLine(tool: name, input: args.values["input"] as? [String: Any] ?? [:]) }
+                 let (service, action) = parse(name)
                  return "🔌 \(service) · \(action.replacingOccurrences(of: "_", with: " "))…"
              },
              run: { args in
@@ -100,7 +103,15 @@ enum ConnectorGate {
                  let (service, action) = parse(name)
                  let label = "\(service) · \(action.replacingOccurrences(of: "_", with: " "))"
 
-                 // Seuls les connecteurs claude.ai passent par ici ; le reste est refusé.
+                 // Pouvoirs de développeuse (lire, modifier, commandes) : règles à part, voir DevGate.
+                 if DevGate.handles(name) {
+                     let dev = await DevGate.decide(
+                         tool: name, input: input, always: settings().devAlways,
+                         ask: { question, choices in await registry.ask(question, choices: choices, timeout: 120) },
+                         remember: rememberDev)
+                     return ToolResult(text: decision(dev.allow, input: input, message: dev.message), line: dev.line)
+                 }
+                 // Les connecteurs claude.ai passent par ici ; le reste est refusé.
                  guard name.hasPrefix("mcp__claude_ai_") else {
                      return ToolResult(text: decision(false, input: input, message: "Outil non autorisé pour Capri."),
                                        line: "⛔️ \(name) refusé")
