@@ -244,3 +244,20 @@ enum GoogleSelfTest {
         }
     }
 }
+
+/// Vérifie la voix sans faire de bruit : `Capri --voice-selftest`.
+@MainActor
+enum VoiceSelfTest {
+    static func run() {
+        let voices = SpeechOut.frenchVoices()
+        print("Voix choisie automatiquement : \(voices.first.map { "\($0.name) (\($0.language), \(SpeechOut.qualityLabel($0)))" } ?? "aucune")")
+        print("Voix françaises installées : \(voices.count), dont Premium/Améliorées : \(voices.filter { $0.quality != .default }.count)")
+        let samples = [
+            "Okie-dokie ! **C'est fait**, Daniil 😎 : regarde https://example.com/truc.",
+            "Voici le code :\n```swift\nlet x = 1\n```\nTu vois ? Et `git status` est propre.",
+            "[Lien vers la doc](https://swift.org) — c'est par là ✨",
+        ]
+        for sample in samples { print("« \(SpeechOut.speakable(sample)) »") }
+        exit(0)
+    }
+}

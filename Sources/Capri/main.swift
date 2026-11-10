@@ -61,6 +61,9 @@ MainActor.assumeIsolated {
     if arguments.contains("--mcp-server") {
         MCPServer.run()
     }
+    if arguments.contains("--voice-selftest") {
+        VoiceSelfTest.run()
+    }
     if arguments.contains("--google-selftest") {
         GoogleSelfTest.run()
         dispatchMain()

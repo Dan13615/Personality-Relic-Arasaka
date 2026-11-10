@@ -120,6 +120,30 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         sizeItem.submenu = sizeMenu
         menu.addItem(sizeItem)
 
+        // Les voix françaises installées sur le Mac (relues à chaque ouverture du menu).
+        let voiceItem = NSMenuItem(title: "Voix", action: nil, keyEquivalent: "")
+        let voiceMenu = NSMenu()
+        voiceMenu.autoenablesItems = false
+        let voices = SpeechOut.frenchVoices()
+        let auto = item("Automatique" + (voices.first.map { " (\($0.name))" } ?? ""), #selector(chooseVoice(_:)))
+        auto.representedObject = ""
+        auto.state = controller.settings.voiceID.isEmpty ? .on : .off
+        voiceMenu.addItem(auto)
+        voiceMenu.addItem(.separator())
+        if voices.isEmpty {
+            let none = NSMenuItem(title: "Aucune voix française installée", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            voiceMenu.addItem(none)
+        }
+        for voice in voices {
+            let entry = item("\(voice.name) — \(voice.language) · \(SpeechOut.qualityLabel(voice))", #selector(chooseVoice(_:)))
+            entry.representedObject = voice.identifier
+            entry.state = voice.identifier == controller.settings.voiceID ? .on : .off
+            voiceMenu.addItem(entry)
+        }
+        voiceItem.submenu = voiceMenu
+        menu.addItem(voiceItem)
+
         let skinItem = NSMenuItem(title: "Skin", action: nil, keyEquivalent: "")
         let skinMenu = NSMenu()
         for skin in Skin.allCases {
@@ -316,6 +340,10 @@ final class CapriMenu: NSObject, NSMenuDelegate {
     }
     @objc private func toggleSleep() { controller.toggleSleep() }
     @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func chooseVoice(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { controller.setVoice(id) }
+    }
 
     @objc private func chooseSkin(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let skin = Skin(rawValue: raw) else { return }

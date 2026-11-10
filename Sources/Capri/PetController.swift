@@ -484,6 +484,15 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         chat.model.onMood = { [weak self] mood in self?.machine.emote(mood.pose) }
         chat.model.onReplyEnded = { [weak self] in self?.machine.replyEnded() }
         chat.model.registry = registry
+        // Sa voix : la synthèse vocale, branchée sur la vraie bulle seulement.
+        let speaker = SpeechOut()
+        speaker.voiceID = { [unowned self] in self.settings.voiceID }
+        chat.model.speaker = speaker
+        chat.model.voiceOn = settings.voiceEnabled
+        chat.model.onVoiceToggled = { [weak self] on in
+            self?.settings.voiceEnabled = on
+            self?.settings.save()
+        }
         claudeBrain.isToolRunning = { [weak self] in (self?.registry.activeCalls ?? 0) > 0 }
         chat.onClose = { [weak self] in self?.machine.chatClosed() }
         hotKey = HotKey { [weak self] in self?.toggleChat() }
@@ -521,6 +530,12 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         if !efforts.contains(settings.claudeEffort) { settings.claudeEffort = "" }
         settings.save()
         log.notice("Modèle Claude : \(model, privacy: .public)")
+    }
+
+    /// Menu « Voix » ("" = automatique).
+    func setVoice(_ id: String) {
+        settings.voiceID = id
+        settings.save()
     }
 
     /// Menu « Effort » ("" = par défaut).

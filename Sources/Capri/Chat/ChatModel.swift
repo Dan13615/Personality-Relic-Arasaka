@@ -30,6 +30,17 @@ final class ChatModel: ObservableObject, ToolObserver {
     @Published private(set) var isWaitingFirstWords = false
     /// Change à chaque ouverture de la bulle, pour redonner le focus au champ de texte.
     @Published var focusRequest = 0
+    /// Sa voix (bouton 🔈 de la bulle).
+    @Published var voiceOn = false {
+        didSet {
+            guard voiceOn != oldValue else { return }
+            if !voiceOn { speaker?.stop() }
+            onVoiceToggled(voiceOn)
+        }
+    }
+    /// La synthèse vocale (seulement pour la vraie bulle, pas pour les tests).
+    var speaker: SpeechOut?
+    var onVoiceToggled: (Bool) -> Void = { _ in }
 
     /// Le cerveau actif (Claude ou Ollama), fourni par le contrôleur.
     var brain: () -> ChatBrain
@@ -61,6 +72,7 @@ final class ChatModel: ObservableObject, ToolObserver {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isAnswering else { return }
         input = ""
+        speaker?.stop()   // nouveau message : elle se tait
         messages.append(Message(role: .user, text: text))
         isAnswering = true
         isWaitingFirstWords = true
@@ -82,6 +94,7 @@ final class ChatModel: ObservableObject, ToolObserver {
             } catch {
                 self.fail(message: "Aïe, un bobo inconnu.", detail: error.localizedDescription)
             }
+            if self.voiceOn && !Task.isCancelled { self.speaker?.finish() }
             // Bulles vides (réponse arrêtée avant le moindre mot) : on les retire.
             self.messages.removeAll { $0.role == .capri && $0.text.isEmpty }
             self.isAnswering = false
@@ -120,6 +133,7 @@ final class ChatModel: ObservableObject, ToolObserver {
         }
         guard !output.text.isEmpty else { return }
         isWaitingFirstWords = false
+        if voiceOn { speaker?.feed(output.text) }   // elle lit au fur et à mesure, phrase par phrase
         if let id = currentCapriID, let index = messages.firstIndex(where: { $0.id == id }) {
             messages[index].text += output.text
         } else {
@@ -140,6 +154,7 @@ final class ChatModel: ObservableObject, ToolObserver {
     /// Bouton stop.
     func stop() {
         task?.cancel()
+        speaker?.stop()
         // Une question en attente n'aura plus de réponse : on la libère.
         let waiting = pendingChoices
         pendingChoices = [:]

@@ -36,6 +36,10 @@ struct CapriSettings: Codable {
     var notificationSound: String = "Glass"
     /// Identifiant du Google Doc « Carnet de Capri » (créé à la première note).
     var notesDocumentID: String?
+    /// Sa voix (synthèse vocale) : activée par le bouton 🔈 de la bulle. Coupée par défaut.
+    var voiceEnabled: Bool = false
+    /// Identifiant de la voix choisie dans le menu « Voix » (vide = la meilleure voix française installée).
+    var voiceID: String = ""
     /// Outils de connecteurs autorisés « toujours » (révocables dans le menu « Autorisations… »).
     var connectorAlways: [String] = []
 
@@ -59,6 +63,8 @@ struct CapriSettings: Codable {
         notifyAllDayEvents = try c.decodeIfPresent(Bool.self, forKey: .notifyAllDayEvents) ?? d.notifyAllDayEvents
         notificationSound = try c.decodeIfPresent(String.self, forKey: .notificationSound) ?? d.notificationSound
         notesDocumentID = try c.decodeIfPresent(String.self, forKey: .notesDocumentID)
+        voiceEnabled = try c.decodeIfPresent(Bool.self, forKey: .voiceEnabled) ?? d.voiceEnabled
+        voiceID = try c.decodeIfPresent(String.self, forKey: .voiceID) ?? d.voiceID
         connectorAlways = try c.decodeIfPresent([String].self, forKey: .connectorAlways) ?? d.connectorAlways
     }
 

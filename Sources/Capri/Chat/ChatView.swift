@@ -133,6 +133,14 @@ struct ChatView: View {
             Text("CAPRI://netlink").font(Theme.mono(11, .bold)).foregroundStyle(Theme.green)
             Text("· \(brainName.lowercased())").font(Theme.mono(10)).foregroundStyle(Theme.dim)
             Spacer()
+            // Sa voix : on / off.
+            Button { model.voiceOn.toggle() } label: {
+                Image(systemName: model.voiceOn ? "speaker.wave.2.fill" : "speaker.slash")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(model.voiceOn ? Theme.green : Theme.dim)
+            .help(model.voiceOn ? "Couper sa voix" : "Lui donner une voix")
             Button(action: onClose) {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
             }

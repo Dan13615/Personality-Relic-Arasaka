@@ -89,6 +89,19 @@ suivant). Sinon l'entrée affiche « (non installé) ».
   local… » s'affiche) ; Capri le précharge dès que tu ouvres la bulle.
 - Si le modèle choisi n'est pas installé et qu'il n'y en a qu'un, elle bascule dessus toute seule.
 
+### Sa voix 🔈
+
+Le bouton 🔈 en haut de la bulle lui donne une voix (coupée par défaut, le choix est retenu).
+Elle lit sa réponse phrase par phrase pendant qu'elle arrive, avec la synthèse vocale de macOS
+(rien à installer, hors ligne), avec Claude comme avec Ollama. Elle ne lit pas sa balise
+d'humeur, les lignes d'action, les emoji, le markdown, les adresses web ni le code. Elle se tait
+quand tu appuies sur ■, envoies un nouveau message, coupes le bouton ou lui parles.
+
+Menu → **Voix** : les voix françaises installées sur ton Mac. « Automatique » prend la meilleure
+(Premium, puis Améliorée, puis standard ; française de France et féminine de préférence).
+Pour une voix plus naturelle, télécharge-en une : Réglages Système → Accessibilité → Contenu
+énoncé → Voix du système → Gérer les voix… → Français → une voix « Premium » ou « Améliorée ».
+
 ### Modèle Claude et effort
 
 Menu → **Cerveau → Modèle Claude** : la liste vient de ton programme `claude` (les modèles de ton
