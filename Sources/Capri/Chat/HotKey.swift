@@ -1,42 +1,66 @@
 import Carbon.HIToolbox
 
-/// Raccourci clavier global (actif même quand une autre app est au premier plan).
+/// Raccourcis clavier globaux (actifs même quand une autre app est au premier plan).
 ///
 /// On utilise la vieille API Carbon `RegisterEventHotKey` : elle est toujours là, et surtout
 /// elle ne demande AUCUNE permission (contrairement à la surveillance de tout le clavier).
+/// Elle sait aussi dire quand la touche est RELÂCHÉE : parfait pour « maintenir pour parler ».
 ///
-/// Raccourci choisi : ⌃⌥C (« C » comme Capri). ⌃⌥Espace aurait été joli, mais macOS l'utilise
-/// déjà pour changer de source de saisie (clavier).
+/// Raccourcis de Capri :
+/// - ⌃⌥C : ouvrir / fermer la discussion (⌃⌥Espace sert déjà à changer de clavier sur macOS) ;
+/// - ⌃⌥V (maintenu) : lui parler, le message part au relâchement.
 @MainActor
 final class HotKey {
-    static let displayName = "⌃⌥C"
+    static let chatDisplayName = "⌃⌥C"
+    static let talkDisplayName = "⌃⌥V (maintenir)"
 
+    private static var nextID: UInt32 = 1
+    private static var all: [UInt32: HotKey] = [:]
+    private static var handlerInstalled = false
+
+    private let id: UInt32
     private var hotKeyRef: EventHotKeyRef?
-    private var handlerRef: EventHandlerRef?
-    private let action: () -> Void
+    private let onPress: () -> Void
+    private let onRelease: () -> Void
 
-    init(action: @escaping () -> Void) {
-        self.action = action
-        register()
-    }
-
-    private func register() {
-        // 1. Un « gestionnaire » qui sera appelé quand une touche globale est pressée.
-        var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        let selfPointer = Unmanaged.passUnretained(self).toOpaque()
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
-            guard let userData else { return noErr }
-            let hotKey = Unmanaged<HotKey>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated { hotKey.action() }
-            return noErr
-        }, 1, &eventType, selfPointer, &handlerRef)
-
-        // 2. Le raccourci lui-même : touche C + Contrôle + Option.
-        let id = EventHotKeyID(signature: OSType(0x43505249), id: 1)   // 'CPRI'
-        let status = RegisterEventHotKey(UInt32(kVK_ANSI_C), UInt32(controlKey | optionKey), id,
+    /// `keyCode` : une constante kVK_… ; `modifiers` : controlKey | optionKey…
+    init(keyCode: Int, modifiers: Int, name: String, onPress: @escaping () -> Void, onRelease: @escaping () -> Void = {}) {
+        id = Self.nextID
+        Self.nextID += 1
+        self.onPress = onPress
+        self.onRelease = onRelease
+        Self.installHandler()
+        Self.all[id] = self
+        let hotKeyID = EventHotKeyID(signature: OSType(0x43505249), id: id)   // 'CPRI'
+        let status = RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), hotKeyID,
                                          GetApplicationEventTarget(), 0, &hotKeyRef)
         if status != noErr {
-            log.error("Raccourci \(Self.displayName, privacy: .public) indisponible (erreur \(status))")
+            log.error("Raccourci \(name, privacy: .public) indisponible (erreur \(status))")
         }
+    }
+
+    /// Ancien usage : ⌃⌥C pour la discussion.
+    convenience init(action: @escaping () -> Void) {
+        self.init(keyCode: kVK_ANSI_C, modifiers: controlKey | optionKey, name: Self.chatDisplayName, onPress: action)
+    }
+
+    /// Un seul gestionnaire pour tous les raccourcis : il retrouve lequel a été pressé grâce à son numéro.
+    private static func installHandler() {
+        guard !handlerInstalled else { return }
+        handlerInstalled = true
+        var types = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                     EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            guard let event else { return noErr }
+            var hotKeyID = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
+            let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+            MainActor.assumeIsolated {
+                guard let hotKey = HotKey.all[hotKeyID.id] else { return }
+                if pressed { hotKey.onPress() } else { hotKey.onRelease() }
+            }
+            return noErr
+        }, types.count, &types, nil, nil)
     }
 }

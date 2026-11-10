@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox   // codes des touches pour le raccourci ⌃⌥V
 import SpriteKit
 import os
 
@@ -493,11 +494,61 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             self?.settings.voiceEnabled = on
             self?.settings.save()
         }
+        setUpListening()
         claudeBrain.isToolRunning = { [weak self] in (self?.registry.activeCalls ?? 0) > 0 }
         chat.onClose = { [weak self] in self?.machine.chatClosed() }
         hotKey = HotKey { [weak self] in self?.toggleChat() }
         refreshOllama()
         refreshClaudeModels()
+    }
+
+    /// Lui parler : reconnaissance vocale locale, bouton 🎙 de la bulle et raccourci ⌃⌥V maintenu.
+    private func setUpListening() {
+        let listener = SpeechIn()
+        chat.model.listener = listener
+        listener.onListeningChanged = { [weak self] listening in
+            self?.chat.model.isListening = listening
+            if listening { self?.chat.model.speaker?.stop() }   // il parle : elle se tait, et on n'écoute pas sa voix
+        }
+        listener.onTranscript = { [weak self] text in self?.chat.model.input = text }
+        listener.onFinished = { [weak self] text in
+            self?.chat.model.input = text
+            self?.chat.model.send()
+        }
+        listener.onProblem = { [weak self] problem in
+            guard let self else { return }
+            switch problem {
+            case .modelMissing:
+                self.chat.model.appendNotice(
+                    "🎙 Pour m'écouter, il me faut le modèle de reconnaissance française. Il tourne entièrement sur ton Mac : aucun son ne sort. Téléchargement unique (quelques centaines de Mo).",
+                    buttons: [ChatButton(title: "Télécharger le modèle français", isPrimary: true) { [weak self] in self?.installSpeechModel() }])
+            case .micDenied:
+                self.chat.model.appendNotice("🎙 Le micro est refusé. Autorise Capri dans Réglages Système → Confidentialité et sécurité → Micro.", buttons: [])
+            case .failed(let detail):
+                self.chat.model.appendNotice("🎙 Bzzt, je n'ai pas pu écouter : \(detail)", buttons: [])
+            }
+        }
+        // Maintenir ⌃⌥V : ouvre la bulle si besoin et écoute ; relâcher envoie.
+        talkHotKey = HotKey(keyCode: kVK_ANSI_V, modifiers: controlKey | optionKey, name: HotKey.talkDisplayName,
+                            onPress: { [weak self] in
+                                guard let self else { return }
+                                if !self.chat.isOpen { self.toggleChat() }
+                                if !listener.isListening { self.chat.model.toggleListening() }
+                            },
+                            onRelease: { listener.stop(send: true) })
+    }
+    private var talkHotKey: HotKey?
+
+    private func installSpeechModel() {
+        chat.model.appendNotice("⏳ Téléchargement du modèle français…", buttons: [])
+        Task { @MainActor in
+            do {
+                try await SpeechIn.installModel()
+                chat.model.appendNotice("✅ Modèle installé ! Clique sur 🎙 (ou maintiens \(HotKey.talkDisplayName)) et parle-moi.", buttons: [])
+            } catch {
+                chat.model.appendNotice("⚠ Téléchargement impossible : \(error.localizedDescription)", buttons: [])
+            }
+        }
     }
 
     func toggleChat() {

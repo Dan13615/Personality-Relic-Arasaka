@@ -188,6 +188,15 @@ struct ChatView: View {
                 .foregroundStyle(Theme.text)
                 .focused($inputFocused)
                 .onSubmit { model.send() }   // Entrée
+            // Lui parler : clic pour écouter, re-clic (ou un court silence) pour envoyer.
+            Button(action: model.toggleListening) {
+                Image(systemName: model.isListening ? "mic.fill" : "mic")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(model.isListening ? Theme.magenta : Theme.dim)
+            .shadow(color: model.isListening ? Theme.magenta : .clear, radius: 4)
+            .help(model.isListening ? "J'écoute… (re-clique pour envoyer)" : "Lui parler (\(HotKey.talkDisplayName) partout)")
             if model.isAnswering {
                 Button(action: model.stop) {
                     Image(systemName: "stop.fill").font(.system(size: 10))

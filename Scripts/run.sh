@@ -33,7 +33,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key>        <string>APPL</string>
     <key>CFBundleShortVersionString</key> <string>0.1</string>
     <key>CFBundleVersion</key>            <string>1</string>
-    <key>LSMinimumSystemVersion</key>     <string>14.0</string>
+    <key>LSMinimumSystemVersion</key>     <string>26.0</string>
     <!-- Capri parle français : macOS lui donne aussi les noms d'apps en français (« Calculette »). -->
     <key>CFBundleDevelopmentRegion</key>  <string>fr</string>
     <key>CFBundleLocalizations</key>      <array><string>fr</string></array>
@@ -43,6 +43,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <!-- Les textes des fenêtres d'autorisation de macOS (affichés la première fois). -->
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Capri lit ton agenda pour te prévenir de tes rendez-vous, et y crée les rappels que tu lui demandes.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Capri t'écoute quand tu cliques sur 🎙 (ou maintiens ⌃⌥V). La reconnaissance se fait sur ton Mac : aucun son ne le quitte.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Capri transforme ta voix en texte, entièrement sur ton Mac, pour que tu puisses lui parler.</string>
     <key>NSDesktopFolderUsageDescription</key>
     <string>Capri peut chercher et lire les fichiers de ton Bureau quand tu le lui demandes (sans jamais les modifier).</string>
     <key>NSDocumentsFolderUsageDescription</key>

@@ -102,6 +102,16 @@ Menu → **Voix** : les voix françaises installées sur ton Mac. « Automatique
 Pour une voix plus naturelle, télécharge-en une : Réglages Système → Accessibilité → Contenu
 énoncé → Voix du système → Gérer les voix… → Français → une voix « Premium » ou « Améliorée ».
 
+### Lui parler 🎙
+
+Bouton 🎙 dans la bulle : clique et parle ; ce que tu dis s'écrit dans le champ, et le message
+part après un court silence (ou quand tu re-cliques). Partout, **maintiens ⌃⌥V** pour lui parler :
+la bulle s'ouvre, et le message part quand tu relâches. Quand tu parles, elle se tait.
+
+La reconnaissance est faite **sur ton Mac** (SpeechAnalyzer de macOS 26) : aucun son ne le quitte.
+La première fois, la bulle propose de télécharger le modèle français (une fois pour toutes), puis
+macOS demande l'accès au micro. Test sans micro : `Capri --listen-selftest fichier.aiff`.
+
 ### Modèle Claude et effort
 
 Menu → **Cerveau → Modèle Claude** : la liste vient de ton programme `claude` (les modèles de ton

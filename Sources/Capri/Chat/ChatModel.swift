@@ -40,6 +40,16 @@ final class ChatModel: ObservableObject, ToolObserver {
     }
     /// La synthèse vocale (seulement pour la vraie bulle, pas pour les tests).
     var speaker: SpeechOut?
+    /// La reconnaissance vocale (bouton 🎙). `isListening` allume le bouton en rouge.
+    var listener: SpeechIn?
+    @Published var isListening = false
+
+    /// Bouton 🎙 : écouter, ou arrêter et envoyer.
+    func toggleListening() {
+        guard let listener else { return }
+        if !listener.isListening { speaker?.stop() }   // il parle : elle se tait
+        listener.toggle()
+    }
     var onVoiceToggled: (Bool) -> Void = { _ in }
 
     /// Le cerveau actif (Claude ou Ollama), fourni par le contrôleur.

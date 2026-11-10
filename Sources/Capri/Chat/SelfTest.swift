@@ -261,3 +261,21 @@ enum VoiceSelfTest {
         exit(0)
     }
 }
+
+/// Vérifie la reconnaissance vocale sur un fichier, sans micro :
+///     say -v Flo -o /tmp/test.aiff "Mets-moi un rappel demain"
+///     Capri --listen-selftest /tmp/test.aiff
+@MainActor
+enum ListenSelfTest {
+    static func run(file: String?) {
+        Task { @MainActor in
+            let installed = await SpeechIn.isModelInstalled()
+            print("Modèle de reconnaissance française installé : \(installed ? "oui" : "non (bouton « Télécharger » dans la bulle)")")
+            if installed, let file {
+                do { print("Transcription : « \(try await SpeechIn.transcribe(file: URL(fileURLWithPath: file))) »") }
+                catch { print("Erreur : \(error.localizedDescription)") }
+            }
+            exit(0)
+        }
+    }
+}

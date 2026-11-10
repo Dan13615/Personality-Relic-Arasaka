@@ -61,6 +61,10 @@ MainActor.assumeIsolated {
     if arguments.contains("--mcp-server") {
         MCPServer.run()
     }
+    if let index = arguments.firstIndex(of: "--listen-selftest") {
+        ListenSelfTest.run(file: index + 1 < arguments.count ? arguments[index + 1] : nil)
+        dispatchMain()
+    }
     if arguments.contains("--voice-selftest") {
         VoiceSelfTest.run()
     }
