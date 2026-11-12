@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Carbon.HIToolbox   // codes des touches pour le raccourci ⌃⌥V
 import SpriteKit
 import os
@@ -524,6 +525,8 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
                     buttons: [ChatButton(title: "Télécharger le modèle français", isPrimary: true) { [weak self] in self?.installSpeechModel() }])
             case .micDenied:
                 self.chat.model.appendNotice("🎙 Le micro est refusé. Autorise Capri dans Réglages Système → Confidentialité et sécurité → Micro.", buttons: [])
+            case .unclear:
+                self.chat.model.appendNotice("🎙 J'entends du son, mais pas de mots. Parle un peu plus fort ou plus près du Mac, ou monte le volume d'entrée : Réglages Système → Son → Entrée (vers 75 %).", buttons: [])
             case .failed(let detail):
                 self.chat.model.appendNotice("🎙 Bzzt, je n'ai pas pu écouter : \(detail)", buttons: [])
             }
@@ -717,6 +720,32 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
                                               ask: { question, choices in asked = question; offered = choices; return answer },
                                               remember: { _ in })
             send(["allow": result.allow, "line": result.line, "question": asked, "choices": offered])
+        case "debug-listen":
+            // Test : écoute le vrai micro quelques secondes (sans rien envoyer) et dit ce qui est arrivé.
+            let seconds = request["seconds"] as? Double ?? 6
+            let probe = SpeechIn()
+            probe.silence = 1000   // pas d'envoi automatique pendant le test
+            if let path = request["record"] as? String { probe.recordURL = URL(fileURLWithPath: path) }
+            var transcript = ""
+            var problem = ""
+            probe.onTranscript = { transcript = $0 }
+            probe.onProblem = { p in
+                switch p {
+                case .modelMissing: problem = "modèle absent"
+                case .micDenied: problem = "micro refusé"
+                case .unclear: problem = "son sans mots"
+            case .failed(let detail): problem = detail
+                }
+            }
+            await probe.start()
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+            let listening = probe.isListening
+            probe.stop(send: false)
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            send(["micAuthorization": AVCaptureDevice.authorizationStatus(for: .audio).rawValue,
+                  "listening": listening, "format": probe.micDescription,
+                  "buffers": probe.stats.buffers, "frames": probe.stats.frames, "peak": probe.stats.peak,
+                  "transcript": transcript, "problem": problem])
         case "debug-state":
             send(["state": String(describing: machine.state), "feet": [feet.x, feet.y],
                   "window": NSStringFromRect(panel.frame), "screen": panel.screen?.localizedName ?? "?",

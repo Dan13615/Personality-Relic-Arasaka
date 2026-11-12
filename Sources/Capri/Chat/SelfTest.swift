@@ -272,8 +272,13 @@ enum ListenSelfTest {
             let installed = await SpeechIn.isModelInstalled()
             print("Modèle de reconnaissance française installé : \(installed ? "oui" : "non (bouton « Télécharger » dans la bulle)")")
             if installed, let file {
-                do { print("Transcription : « \(try await SpeechIn.transcribe(file: URL(fileURLWithPath: file))) »") }
+                let url = URL(fileURLWithPath: file)
+                do { print("Fichier (API fichier) : « \(try await SpeechIn.transcribe(file: url)) »") }
                 catch { print("Erreur : \(error.localizedDescription)") }
+                do {
+                    let r = try await SpeechIn.transcribeAsStream(file: url, volatile: true)
+                    print("Flux comme le micro : final « \(r.final) » | provisoire « \(r.volatile) »")
+                } catch { print("Erreur flux : \(error.localizedDescription)") }
             }
             exit(0)
         }

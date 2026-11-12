@@ -182,7 +182,7 @@ struct ChatView: View {
     private var inputBar: some View {
         HStack(spacing: 8) {
             Text(">").font(Theme.mono(13, .bold)).foregroundStyle(Theme.magenta)
-            TextField("Parle à Capri…", text: $model.input)
+            TextField(model.isListening ? "🎙 J'écoute… parle !" : "Parle à Capri…", text: $model.input)
                 .textFieldStyle(.plain)
                 .font(Theme.mono(12))
                 .foregroundStyle(Theme.text)
