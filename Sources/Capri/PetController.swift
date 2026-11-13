@@ -67,6 +67,8 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     private var velocity = CGVector.zero
     private var floatTargetX: CGFloat?
     private var lastFrameTime: TimeInterval?
+    /// Tests (debug-pose avec "hold") : jusqu'à quand la machine à états reste figée.
+    private var debugHoldUntil: TimeInterval = 0
 
     // MARK: Souris
     private var isMouseDown = false
@@ -324,6 +326,9 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
                 self.scene.glitchIn { [weak self] in self?.showNotificationBubble() }
             }
         }
+        // Skin 3D : « en déplacement » seulement pendant un vol vers une autre position. Réglé APRÈS le
+        // changement de pose : en quittant un vol, le modèle passe directement au clip de la nouvelle pose.
+        if case .floating = state { scene.isTraveling = true } else { scene.isTraveling = false }
         updateRendering()
     }
 
@@ -348,6 +353,18 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         // Temps écoulé depuis l'image précédente (plafonné, au cas où l'affichage était en pause).
         let dt = min(currentTime - (lastFrameTime ?? currentTime), 1.0 / 15.0)
         lastFrameTime = currentTime
+        // Skin 3D : sa bouche bouge quand du texte de sa réponse vient d'arriver (moins de 0,4 s), ou quand
+        // elle parle à voix haute. Pas pendant qu'elle attend ton clic sur une autorisation, ni pendant un outil.
+        let textJustArrived = ProcessInfo.processInfo.systemUptime - chat.model.lastTextAt < 0.4
+        self.scene.setTalking(textJustArrived || chat.model.speaker?.isSpeaking == true)
+        self.scene.renderModel3D()   // skin 3D : une nouvelle image du modèle (ne fait rien en 2D)
+        if debugHoldUntil > 0 {
+            // Test en cours (debug-pose avec "hold") : on fige ses décisions jusqu'à la fin de la pause…
+            if CACurrentMediaTime() < debugHoldUntil { return }
+            debugHoldUntil = 0
+            // …puis, si elle dormait, on la remet vraiment en sommeil (pose, ambiance et affichage en pause).
+            if machine.state == .sleeping { enter(.sleeping) }
+        }
         machine.update()
 
         switch machine.state {
@@ -746,6 +763,28 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
                   "listening": listening, "format": probe.micDescription,
                   "buffers": probe.stats.buffers, "frames": probe.stats.frames, "peak": probe.stats.peak,
                   "transcript": transcript, "problem": problem])
+        case "debug-pose":
+            // Test : afficher une pose tout de suite (pour vérifier les clips 3D), ex. {"op":"debug-pose","pose":"peek"}.
+            guard let raw = request["pose"] as? String, let pose = Pose(rawValue: raw) else { send(["ok": false]); return }
+            sleepRenderingPaused = false   // si elle dort, l'affichage est en pause : on le relance
+            updateRendering()
+            // "hold": 5 → elle garde cette pose 5 s, sans changer d'activité (le temps d'une capture).
+            // Si elle dort, on impose une pause de 5 s : à la fin, elle se rendort (et l'affichage se remet en pause).
+            if let hold = request["hold"] as? Double ?? (machine.state == .sleeping ? 5 : nil) {
+                debugHoldUntil = CACurrentMediaTime() + max(0, min(hold, 600))
+            }
+            scene.show(pose, facingRight: request["right"] as? Bool ?? facingRight, glitch: false)
+            send(["ok": true])
+        case "debug-hit":
+            // Test : le point (en points, origine en bas à gauche de la fenêtre) est-il sur Capri ?
+            let x = request["x"] as? Double ?? 0, y = request["y"] as? Double ?? 0
+            send(["hit": scene.isOpaque(at: CGPoint(x: x, y: y))])
+        case "debug-snapshot":
+            // Test : enregistre l'image actuelle de la fenêtre de Capri en PNG.
+            guard let path = request["path"] as? String, let image = view.texture(from: scene)?.cgImage() else { send(["ok": false]); return }
+            let rep = NSBitmapImageRep(cgImage: image)
+            let ok = (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))) != nil
+            send(["ok": ok, "skin": library.skin.rawValue, "pose": scene.currentPose.rawValue, "clip": scene.currentClip3D ?? "-"])
         case "debug-state":
             send(["state": String(describing: machine.state), "feet": [feet.x, feet.y],
                   "window": NSStringFromRect(panel.frame), "screen": panel.screen?.localizedName ?? "?",

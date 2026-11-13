@@ -3,3 +3,8 @@ build/
 .swiftpm/
 *.xcodeproj/
 .DS_Store
+*.blend1
+# Capri 3D : copies intermédiaires (les fichiers utilisés par l'app sont dans Sources/Capri/Resources/Model3D)
+Assets/3d/capri.usdz
+Assets/3d/capri_clips.json
+Assets/3d/palette.png

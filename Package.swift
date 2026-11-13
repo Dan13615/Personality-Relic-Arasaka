@@ -11,8 +11,8 @@ let package = Package(
             name: "Capri",
             path: "Sources/Capri",
             // On copie le dossier des sprites tel quel dans le bundle de ressources.
-            // Deux « skins » : la nouvelle (Sprites, pixel art) et l'originale (SpritesOriginal).
-            resources: [.copy("Resources/Sprites"), .copy("Resources/SpritesOriginal")]
+            // Trois « skins » : la nouvelle (Sprites, pixel art), l'originale (SpritesOriginal) et la 3D (Model3D).
+            resources: [.copy("Resources/Sprites"), .copy("Resources/SpritesOriginal"), .copy("Resources/Model3D")]
         )
     ]
 )

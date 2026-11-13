@@ -39,11 +39,94 @@ commande suffisent pour `swift build` et `Scripts/run.sh`.
 | Clic (ou ⌃⌥C, n'importe où) | Ouvre ou ferme la bulle de discussion. 3 clics rapides : elle se débat. |
 | Va-et-vient de la souris sur elle | Caresse : yeux en cœur, rebonds, petits cœurs, et une petite réplique. |
 | Glisser | Tu l'attrapes (pose « pull »), elle se débat si tu secoues. Lâchée, elle tombe et s'écrase au sol. |
-| Clic droit / icône de la barre des menus | Menu : Discuter, Nouvelle conversation, Cerveau, Modifier sa personnalité…, Rester tranquille / Reprendre, Dormir, Taille, Quitter. |
+| Clic droit / icône de la barre des menus | Menu : Discuter, Nouvelle conversation, Cerveau, Modifier sa personnalité…, Rester tranquille / Reprendre, Dormir, Taille (Petite, Moyenne, Grande, Très grande), Skin (Nouveau, Original, 3D), Quitter. |
 | 3 min sans toucher l'ordi | Elle s'endort. N'importe quelle action la réveille. |
 
 Les clics sur les zones transparentes autour d'elle passent à travers, et cliquer sur elle ne
 retire pas le focus à l'app que tu utilises. Aucune permission macOS n'est demandée.
+
+## Capri en 3D
+
+Menu **Skin → 3D** : Capri devient un vrai modèle 3D (style papier découpé, couleurs plates et
+contour violet), avec un squelette et des animations faites dans Blender. Au repos elle est
+**debout et de face** ; elle ne se tourne (de 35°) que pendant ses déplacements. Les poses s'inspirent
+de ses apparitions dans *Edgerunners 2* (clip Netflix de sa rencontre avec D, compilations de ses
+scènes). L'image 3D est redessinée environ 15 fois par seconde, le rythme « sur deux images » des
+animés. Tout le reste marche pareil : glitch, téléportation, caresses, clics au pixel près sur la
+pose animée. Si le modèle 3D ne se charge pas, elle revient d'elle-même au skin « Nouveau ».
+
+| Pose de l'app | Clip 3D |
+|---|---|
+| se déplace | `fly` : elle file en volant, bras ouverts, tournée vers là où elle va (`walk`, une marche, existe aussi) |
+| humeur calme (ou inconnue), téléportation | `float` : elle lévite dans sa pose d'origine, bras grands ouverts, de face |
+| curieuse, discussion | `stand` : sa pose de présentation (droite, mains dans le dos), elle regarde autour d'elle et se penche vers toi |
+| assise | `sit` : assise au bord de l'écran, jambes qui se balancent |
+| accoudée | `lie` : allongée sur le ventre, menton dans les mains, pieds qui battent |
+| tape sur son ordi, réfléchit | `hack` : regarde ses mains, puis lève les yeux vers toi |
+| jongle | `dance` |
+| équilibre sur les mains | `spin` : un tour complet sur elle-même |
+| dort | `sleep` : elle flotte, la tête qui tombe |
+| perplexe | `confused` : se gratte la tête, la penche d'un côté puis de l'autre |
+| amoureuse, caressée | `happy` |
+| se débat | `struggle` |
+| tenue par la souris, chute | `dangle` |
+| sort du bas de l'écran | `wave` : coucou de la main (elle remonte en entier depuis le bas) |
+
+**Son visage** est animé par l'app, à part : elle cligne des yeux de temps en temps, change
+d'expression avec le clip (yeux plissés de joie pour la danse et les caresses, en biais quand elle
+est agacée, un œil plus grand quand elle est perplexe, fermés quand elle dort, grands ouverts quand
+on l'attrape), et sa bouche en zigzag bouge quand du texte de sa réponse arrive ou qu'elle parle à
+voix haute.
+
+### Comment elle est fabriquée
+
+Tout part du modèle d'origine `Assets/3d/capri_source.glb` (un seul maillage, déjà dans sa pose
+flottante, une jambe repliée). Deux scripts Python pilotent Blender sans ouvrir sa fenêtre :
+
+1. **`rig.py` : le squelette, les poids et la pose debout.** 21 os pour le corps, placés à la main
+   sur sa pose (bassin, colonne, cou, tête, une mèche « hair », épaules, bras, avant-bras, mains,
+   cuisses, tibias, pieds). Les poids (combien chaque os tire sur chaque sommet) sont calculés par
+   Blender (« bone heat ») sur une copie soudée du maillage, puis recopiés sur le vrai : le calcul
+   échoue sur le maillage importé, dont les sommets sont dupliqués à chaque couture. Les morceaux
+   détachés suivent un seul os : cheveux la tête (le haut des cheveux suit l'os « hair », qui
+   ondule), éclats flottants l'os le plus proche. Le script la met ensuite **debout, tête de face**
+   (genou gauche un peu plié : ses deux jambes n'ont pas la même longueur dans le modèle), pieds au
+   sol, et fait de cette pose la nouvelle pose de repos. Sa pose flottante d'origine est gardée en
+   angles dans `capri_poses.json`.
+   Enfin, il ajoute **3 os pour le visage**, enfants de la tête : `eye.R`, `eye.L` et `mouth`. Ils
+   retrouvent leurs pièces (iris, contour noir, contours violets) par leur position par rapport à la
+   tête, et le script s'arrête avec un message clair s'il n'en trouve pas exactement 4 par partie.
+   Ces noms sont un contrat avec l'app : l'export USD les renomme `eye_R`, `eye_L` et `mouth`, et
+   `Model3D.swift` les cherche sous ces noms (sinon le visage reste figé, avec un message dans la
+   console). Il enregistre aussi `palette.png`, l'image de couleurs rangée dans le modèle.
+   Résultat : `capri_rigged.blend` (24 os).
+2. **`anims.py` : les 15 animations.** Chaque clip est une suite de poses clés (angles des os en
+   degrés), toutes posées à la suite sur une seule timeline. Les os du visage y restent au repos :
+   l'app retire leurs courbes et les anime elle-même. Les raccords de chaque boucle ont la même
+   pente au début et à la fin (pas d'à-coup au bouclage). Le script exporte `capri.usdz` (le
+   format 3D d'Apple) et `capri_clips.json` (où commence et finit chaque clip). Résultat :
+   `capri_anim.blend`, que tu peux ouvrir dans Blender pour voir le squelette et jouer les clips.
+
+```bash
+./Scripts/build-3d.sh              # refait tout (squelette, poids, animations) et copie dans l'app
+./Scripts/build-3d.sh animations   # seulement les animations (garde tes retouches de poids)
+./Scripts/run.sh                   # relance Capri
+```
+
+`build-3d.sh` lance Blender avec ses réglages d'usine (tes préférences ne changent pas le
+résultat). Si Blender ou un script échoue, il s'arrête sans rien copier dans l'app et affiche la
+fin du journal.
+
+Pour modifier une animation : change les angles dans `anims.py` (le haut du fichier explique
+les axes : X = vers l'avant, Z = sur le côté…), relance `build-3d.sh animations`, puis `run.sh`.
+Attention à ses cheveux : énormes, ils cachent un bras levé au-dessus d'environ 120°, et le bras
+gauche dès l'horizontale (ses cheveux descendent très bas de ce côté). Le cadre de l'app fait
+0,8 fois sa hauteur en largeur : un geste plus large serait coupé sur les côtés.
+
+Dans l'app, `Model3D.swift` charge `capri.usdz` avec **SceneKit**, remet le look plat (la palette
+`palette.png`, le contour violet), découpe le clip voulu dans la longue animation, anime le visage,
+et dessine chaque image avec un `SCNRenderer` hors écran. Cette image devient la texture du sprite
+de `PetScene` : pour SpriteKit, Capri 3D est un sprite comme les autres.
 
 ## Discuter avec Capri
 
@@ -173,6 +256,13 @@ les temps de réponse, sans interface. `--render-ui <dossier>` dessine les bulle
 `--open-chat "message"` ouvre la bulle et envoie un message au lancement.
 Quand Capri.app tourne, `--selftest` passe par elle : les tests utilisent donc ses vrais pouvoirs.
 `--google-selftest` vérifie la partie Google sans compte ni réseau (PKCE, lecture des JSON…).
+
+Pendant que Capri tourne, sa socket (`~/Library/Application Support/Capri/capri.sock`, une
+ligne JSON par requête) accepte aussi des opérations de test : `{"op":"debug-pose","pose":"peek"}`
+affiche une pose (et son clip 3D), `{"op":"debug-snapshot","path":"/tmp/capri.png"}` enregistre
+l'image de sa fenêtre, `{"op":"debug-hit","x":90,"y":60}` dit si ce point de la fenêtre est sur
+elle, et `{"op":"debug-state"}` donne son état. Avec `"hold": 5`, `debug-pose` fige ses activités
+5 secondes (le temps d'une capture) ; si elle dormait, elle se rendort ensuite.
 
 ## Ses pouvoirs (étape 3)
 
@@ -316,16 +406,19 @@ autorisations macOS. Ollama pourra plus tard utiliser le même registre avec son
 Capri/
 ├── Package.swift                 # le projet SwiftPM (aucune dépendance externe)
 ├── Scripts/run.sh                # compile + fabrique Capri.app + lance
+├── Scripts/build-3d.sh           # Blender : squelette, poids, animations → capri.usdz
 ├── Tools/slice-sprites.swift     # découpe la planche en poses + bandes d'animation
 ├── Assets/
 │   ├── source/capri-sheet.png    # la planche : une ligne par animation, une colonne par image
 │   ├── source/capri-sheet.json   # ce que contient la planche (clips, cadence, poses de l'app)
 │   ├── source/capri-sheet-v1.webp # l'ancienne planche (13 poses fixes), remplacée
-│   └── preview/                  # planches d'aperçu générées (fond clair / sombre)
+│   ├── preview/                  # planches d'aperçu générées (fond clair / sombre)
+│   └── 3d/                       # Capri 3D : modèle d'origine, rig.py, anims.py, .blend, poses
 └── Sources/Capri/
     ├── main.swift                # point d'entrée : crée l'app et le AppDelegate
     ├── Pose.swift                # les 13 poses et les 3 tailles
     ├── SpriteLibrary.swift       # charge les PNG (textures + masques de transparence)
+    ├── Model3D.swift             # le skin 3D : SceneKit, clips, rendu hors écran
     ├── BehaviorMachine.swift     # le « cerveau » : états et choix des activités
     ├── PetController.swift       # chef d'orchestre : déplacements, souris, écrans
     ├── PetScene.swift            # l'affichage SpriteKit et tous les effets
@@ -356,9 +449,12 @@ Capri/
     │   ├── ConnectorGate.swift   # le portier des connecteurs claude.ai (confirmations)
     │   ├── GoogleAuth.swift      # connexion Google (OAuth + PKCE, jeton dans le Trousseau)
     │   └── GoogleTools.swift     # Carnet de Capri (Google Docs) et Google Tasks
-    └── Resources/Sprites/
-        ├── *.png                 # une image fixe par pose (ce que l'app charge aujourd'hui)
-        └── Clips/                # une bande par animation + clips.json (pour l'étape 4)
+    └── Resources/
+        ├── Sprites/
+        │   ├── *.png             # une image fixe par pose (ce que l'app charge aujourd'hui)
+        │   └── Clips/            # une bande par animation + clips.json (pour l'étape 4)
+        ├── SpritesOriginal/      # le skin « Original »
+        └── Model3D/              # capri.usdz, capri_clips.json, palette.png (skin 3D)
 Persona/capri.md                  # SA PERSONNALITÉ (modifiable sans recompiler)
 ```
 

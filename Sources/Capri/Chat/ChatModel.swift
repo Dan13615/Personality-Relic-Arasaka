@@ -26,6 +26,9 @@ final class ChatModel: ObservableObject, ToolObserver {
     @Published var messages: [Message] = []
     @Published var input = ""
     @Published private(set) var isAnswering = false
+    /// Quand le dernier morceau de sa réponse est arrivé (horloge `systemUptime`) : le skin 3D fait bouger
+    /// sa bouche tant que du texte arrive. Pas @Published : le contrôleur le lit à chaque image.
+    private(set) var lastTextAt: TimeInterval = 0
     /// Vrai entre l'envoi et l'arrivée des premiers mots (affiche « capri tape… »).
     @Published private(set) var isWaitingFirstWords = false
     /// Change à chaque ouverture de la bulle, pour redonner le focus au champ de texte.
@@ -143,6 +146,7 @@ final class ChatModel: ObservableObject, ToolObserver {
         }
         guard !output.text.isEmpty else { return }
         isWaitingFirstWords = false
+        lastTextAt = ProcessInfo.processInfo.systemUptime
         if voiceOn { speaker?.feed(output.text) }   // elle lit au fur et à mesure, phrase par phrase
         if let id = currentCapriID, let index = messages.firstIndex(where: { $0.id == id }) {
             messages[index].text += output.text

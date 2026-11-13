@@ -29,6 +29,7 @@ final class SpriteLibrary {
 
     /// Toutes les poses partagent le même canevas : largeur / hauteur, en pixels.
     var canvasAspect: CGFloat {
+        if skin == .threeD { return Capri3D.aspect }
         guard let mask = masks[.float] else { return 1 }
         return CGFloat(mask.width) / CGFloat(mask.height)
     }
@@ -53,7 +54,7 @@ final class SpriteLibrary {
             images[pose] = image
             let texture = SKTexture(cgImage: image)
             // Le pixel art doit rester net quand on l'agrandit ; l'ancien skin, plus fin, est plus joli lissé.
-            texture.filteringMode = skin == .new ? .nearest : .linear
+            texture.filteringMode = skin == .original ? .linear : .nearest
             textures[pose] = texture
             masks[pose] = Self.alphaMask(of: image)
         }
@@ -71,7 +72,7 @@ final class SpriteLibrary {
     }
 
     /// Dessine l'image dans un tampon pour lire l'opacité de chaque pixel.
-    private static func alphaMask(of image: CGImage) -> AlphaMask {
+    static func alphaMask(of image: CGImage) -> AlphaMask {
         let w = image.width, h = image.height
         var rgba = [UInt8](repeating: 0, count: w * h * 4)
         rgba.withUnsafeMutableBytes { raw in
