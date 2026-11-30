@@ -85,6 +85,8 @@ struct CapriSettings: Codable {
         radar = try c.decodeIfPresent(Bool.self, forKey: .radar) ?? d.radar
         claudeHooks = try c.decodeIfPresent(Bool.self, forKey: .claudeHooks) ?? d.claudeHooks
         agentOptions = (try? c.decodeIfPresent(AgentOptions.self, forKey: .agentOptions)) ?? d.agentOptions
+        // Ancien défaut « Normal » (default) → « Comme Claude Code » (le mode de tes réglages).
+        if agentOptions.mode == "default" { agentOptions.mode = "" }
         radarScreen = try c.decodeIfPresent(String.self, forKey: .radarScreen) ?? d.radarScreen
     }
 

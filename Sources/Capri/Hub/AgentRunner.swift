@@ -69,13 +69,18 @@ struct AgentOptions: Codable, Equatable {
     /// --effort ("" = par défaut).
     var effort = ""
     /// "default" (Normal : demande avant modifs et commandes), "acceptEdits", "plan", "auto".
-    var mode = "default"
+    var mode = ""
     /// Vrai : l'agent travaille dans un nouveau worktree (.claude/worktrees/) au lieu du dossier cliqué.
     var newWorktree = false
 
+    /// Les modes que le CLI accepte (`claude --help`), nommés comme dans l'extension.
+    /// "" = celui de tes sessions VS Code (voir `AgentModes.resolveDefault`).
     static let modes: [(value: String, label: String)] = [
-        ("default", "Normal"), ("acceptEdits", "Modifs auto"), ("plan", "Plan"), ("auto", "Auto"),
+        ("", "Comme dans VS Code"), ("default", "Demander avant les modifs"), ("acceptEdits", "Modifs auto"),
+        ("plan", "Plan"), ("auto", "Auto"), ("bypassPermissions", "Tout autoriser (risqué)"),
     ]
+
+    static func label(of mode: String) -> String { modes.first { $0.value == mode }?.label ?? mode }
 }
 
 // MARK: - Le journal d'un agent (ce qu'affiche la vue d'avancée)
@@ -159,8 +164,10 @@ final class AgentRunner: ObservableObject, Identifiable {
     private var input: FileHandle?
     private var buffer = Data()
     private var stopRequested = false
-    private var pendingApprovals: [String: CheckedContinuation<String, Never>] = [:]
-    private var alwaysAllowed: Set<String> = []
+    /// Les demandes d'autorisation en attente : carte → (identifiant de la demande du CLI, outil, suggestions).
+    private var pendingRequests: [String: (requestID: String, input: [String: Any], suggestions: [[String: Any]])] = [:]
+    /// Le mode d'autorisation en cours (modifiable pendant la session, comme Maj+Tab dans l'extension).
+    @Published private(set) var mode: String
     private var toolNames: [String: String] = [:]          // tool_use_id → nom
     private var taskIDsByToolUse: [String: String] = [:]   // tool_use_id de TaskCreate → sujet
     private var stderrTail = ""
@@ -171,6 +178,7 @@ final class AgentRunner: ObservableObject, Identifiable {
         self.options = options
         self.title = title
         self.workingDirectory = folder
+        self.mode = options.mode
     }
 
     // MARK: Titre
@@ -188,7 +196,7 @@ final class AgentRunner: ObservableObject, Identifiable {
 
     /// Les arguments de `claude`. Différences avec le cerveau de Capri : ici on garde TES réglages,
     /// les CLAUDE.md du projet et le prompt système normal de Claude Code (c'est un agent de code).
-    static func arguments(options: AgentOptions, title: String, context: String, mcpConfig: String?,
+    static func arguments(options: AgentOptions, title: String, context: String, mcpConfig: String? = nil,
                           worktreeName: String?, resume: String?, fork: Bool = false) -> [String] {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     "--include-partial-messages", "--name", title, "--append-system-prompt", context,
@@ -196,11 +204,12 @@ final class AgentRunner: ObservableObject, Identifiable {
                     "--settings", #"{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}"#]
         if !options.model.isEmpty { args += ["--model", options.model] }
         if !options.effort.isEmpty { args += ["--effort", options.effort] }
-        args += ["--permission-mode", options.mode]
-        if let mcpConfig {
-            // Les demandes d'autorisation passent par Capri (carte dans la vue d'avancée).
-            args += ["--mcp-config", mcpConfig, "--permission-prompt-tool", "mcp__capri_agent__approve"]
-        }
+        if !options.mode.isEmpty { args += ["--permission-mode", options.mode] }
+        // Les demandes d'autorisation arrivent sur la sortie du CLI (« can_use_tool », avec ses
+        // suggestions de règles) et la réponse repart par son entrée : exactement le canal de
+        // l'extension VS Code. Capri n'ajoute aucune règle à elle.
+        args += ["--permission-prompt-tool", "stdio"]
+        if let mcpConfig { args += ["--mcp-config", mcpConfig] }
         if let worktreeName { args += ["--worktree", worktreeName] }
         if let resume { args += ["--resume", resume] }
         // « Continuer ici » une session de VS Code : on part d'une COPIE (fork), pour ne jamais écrire
@@ -260,7 +269,9 @@ final class AgentRunner: ObservableObject, Identifiable {
         if process?.isRunning != true {
             guard let sessionID else { fail("Session introuvable : impossible de reprendre."); return }
             let context = Self.context(folder: folder, repo: repo, changedFiles: [])
-            launch(executable: executable, arguments: Self.arguments(options: options, title: title, context: context,
+            var current = options
+            current.mode = mode
+            launch(executable: executable, arguments: Self.arguments(options: current, title: title, context: context,
                                                                      mcpConfig: mcpConfig, worktreeName: nil, resume: sessionID),
                    directory: workingDirectory)
         }
@@ -333,8 +344,7 @@ final class AgentRunner: ObservableObject, Identifiable {
         }
         stopRequested = true
         writeJSON(["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "interrupt"]])
-        for (_, continuation) in pendingApprovals { continuation.resume(returning: Self.decision(false, input: [:], message: "Arrêté par Daniil.")) }
-        pendingApprovals.removeAll()
+        for entryID in Array(pendingRequests.keys) { answer(entryID, with: "Non", message: "Arrêté par Daniil.") }
         append(AgentEntry(id: UUID().uuidString, kind: .notice, text: "■ Interrompu"))
     }
 
@@ -436,6 +446,11 @@ final class AgentRunner: ObservableObject, Identifiable {
             if let newTitle = event["title"] as? String, !newTitle.isEmpty { title = newTitle }
         case ("system", "post_turn_summary"):
             lastSummary = event["status_detail"] as? String ?? lastSummary
+        case ("control_request", _):
+            let request = event["request"] as? [String: Any] ?? [:]
+            if request["subtype"] as? String == "can_use_tool", let requestID = event["request_id"] as? String {
+                showPermission(requestID: requestID, request: request)
+            }
         case ("stream_event", _):
             applyStream(event["event"] as? [String: Any] ?? [:], parent: event["parent_tool_use_id"] as? String)
         case ("assistant", _):
@@ -607,54 +622,70 @@ final class AgentRunner: ObservableObject, Identifiable {
         if entries.count > 600 { entries.removeFirst(entries.count - 600) }
     }
 
-    // MARK: Autorisations
+    // MARK: Autorisations (comme l'extension VS Code)
 
-    /// Appelé par l'outil `approve` (via le relais MCP). Renvoie la décision au format attendu par claude.
-    func approve(tool: String, input: [String: Any]) async -> String {
-        if let ban = AgentGate.hardBan(tool: tool, input: input, folder: workingDirectory) {
-            append(AgentEntry(id: UUID().uuidString, kind: .notice, text: "⛔️ Refusé d'office : \(ban)"))
-            return Self.decision(false, input: input, message: "Refusé par Capri : \(ban)")
-        }
-        let key = AgentGate.alwaysKey(tool: tool, input: input)
-        if alwaysAllowed.contains(key) { return Self.decision(true, input: input) }
-
+    /// Le CLI demande s'il peut utiliser un outil : SEULEMENT ce que tes règles (utilisateur, projet,
+    /// local) et le mode ne permettent pas déjà. On affiche sa demande telle quelle, avec ses choix.
+    private func showPermission(requestID: String, request: [String: Any]) {
+        let tool = request["tool_name"] as? String ?? "?"
+        let input = request["input"] as? [String: Any] ?? [:]
+        let suggestions = request["permission_suggestions"] as? [[String: Any]] ?? []
         let describe = Self.describe(tool: tool, input: input, folder: workingDirectory)
-        let question = AgentGate.question(tool: tool, input: input, target: describe.target)
-        let always = AgentGate.alwaysLabel(tool: tool, input: input)
+        var question = AgentGate.question(tool: tool, input: input, target: describe.target)
+        if let blocked = request["blocked_path"] as? String { question += "\n(hors du dossier : \((blocked as NSString).abbreviatingWithTildeInPath))" }
         let entryID = UUID().uuidString
         append(AgentEntry(id: entryID, kind: .permission, text: question, tool: tool, target: describe.target,
                           detail: describe.detail, added: describe.added, removed: describe.removed,
-                          choices: ["Autoriser", always, "Refuser"]))
+                          choices: AgentGate.choices(suggestions: suggestions)))
+        pendingRequests[entryID] = (requestID, input, suggestions)
         light = .waiting
         onNeedsPermission(self)
-        let answer: String = await withCheckedContinuation { continuation in
-            pendingApprovals[entryID] = continuation
-            // Pas de réponse en 10 minutes : refusé.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 600) { [weak self] in
-                MainActor.assumeIsolated { self?.answer(entryID, with: "Refuser (sans réponse)") }
-            }
-        }
-        if light == .waiting { light = .working }
-        switch answer {
-        case "Autoriser":
-            return Self.decision(true, input: input)
-        case always:
-            alwaysAllowed.insert(key)
-            return Self.decision(true, input: input)
-        default:
-            return Self.decision(false, input: input, message: "Daniil a refusé. Ne réessaie pas sans qu'il le demande.")
-        }
+        // Pas de délai : comme Claude Code, il t'attend (lumière orange et alerte).
     }
 
-    /// Un bouton de carte d'autorisation a été cliqué (ou le délai est passé).
-    func answer(_ entryID: String, with choice: String) {
-        guard let continuation = pendingApprovals.removeValue(forKey: entryID) else { return }
-        if let index = entries.firstIndex(where: { $0.id == entryID }) { entries[index].answer = choice }
-        continuation.resume(returning: choice)
+    /// Un choix de carte : « Oui », « Oui, et ne plus demander… » (les suggestions du CLI, qu'il
+    /// enregistre lui-même là où Claude Code les range), « Non », ou « Non » avec ce qu'il doit faire.
+    func answer(_ entryID: String, with choice: String, message: String? = nil) {
+        guard let pending = pendingRequests.removeValue(forKey: entryID) else { return }
+        if let index = entries.firstIndex(where: { $0.id == entryID }) {
+            entries[index].answer = message.map { "\(choice) : \($0)" } ?? choice
+        }
+        var response: [String: Any]
+        if choice == "Oui" {
+            response = ["behavior": "allow", "updatedInput": pending.input]
+        } else if choice.hasPrefix("Oui") {
+            response = ["behavior": "allow", "updatedInput": pending.input, "updatedPermissions": pending.suggestions]
+            // « toutes les modifs de la session » passe le mode en acceptEdits : on l'affiche.
+            if let newMode = pending.suggestions.first(where: { $0["type"] as? String == "setMode" })?["mode"] as? String { mode = newMode }
+        } else {
+            let text = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            response = ["behavior": "deny", "message": text.isEmpty ? "Daniil a refusé cette action." : "Daniil a refusé, et te dit : \(text)"]
+        }
+        writeJSON(["type": "control_response",
+                   "response": ["subtype": "success", "request_id": pending.requestID, "response": response]])
+        if light == .waiting, pendingRequests.isEmpty { light = .working }
     }
 
     var pendingPermission: AgentEntry? {
-        entries.last { $0.kind == .permission && $0.answer == nil && pendingApprovals[$0.id] != nil }
+        entries.last { $0.kind == .permission && $0.answer == nil && pendingRequests[$0.id] != nil }
+    }
+
+    /// Changer de mode pendant la session (comme Maj+Tab dans l'extension) : le CLI le prend tout de suite.
+    func setMode(_ newMode: String) {
+        guard !newMode.isEmpty, newMode != mode else { return }
+        mode = newMode
+        if process?.isRunning == true {
+            writeJSON(["type": "control_request", "request_id": UUID().uuidString,
+                       "request": ["subtype": "set_permission_mode", "mode": newMode]])
+        }
+        append(AgentEntry(id: UUID().uuidString, kind: .notice, text: "Mode : \(AgentOptions.label(of: newMode))"))
+    }
+
+    /// Maj+Tab : le mode suivant, dans l'ordre de l'extension.
+    func cycleMode() {
+        let order = ["default", "acceptEdits", "plan", "auto"]
+        let next = order[((order.firstIndex(of: mode) ?? -1) + 1) % order.count]
+        setMode(next)
     }
 
     static func decision(_ allow: Bool, input: [String: Any], message: String = "") -> String {
@@ -664,61 +695,43 @@ final class AgentRunner: ObservableObject, Identifiable {
     }
 }
 
-// MARK: - Les interdits durs
+// MARK: - Les choix d'autorisation (comme l'extension)
 
-/// Ce que Capri refuse d'office aux agents, quoi que disent les règles du projet :
-/// les secrets (clés, .env, ~/.ssh…), sudo, et tout fichier hors du dossier de l'agent.
-/// Le reste suit les règles Claude Code du projet ; ce qui reste à décider arrive sur une carte.
 @MainActor
 enum AgentGate {
-    static let secretPatterns = [".env", ".pem", ".key", ".p12", "id_rsa", "id_ed25519", "credentials", ".netrc", ".npmrc", ".pypirc"]
+    /// Les boutons d'une carte. Le 2e vient des suggestions du CLI (« ne plus demander pour cette
+    /// commande dans ce projet », « toutes les modifs de la session »…), comme dans l'extension.
+    static func choices(suggestions: [[String: Any]]) -> [String] {
+        var choices = ["Oui"]
+        if let label = suggestionLabel(suggestions) { choices.append(label) }
+        choices += ["Non", "Non, et dire quoi faire…"]
+        return choices
+    }
 
-    static func hardBan(tool: String, input: [String: Any], folder: String) -> String? {
-        let home = NSHomeDirectory()
-        let secretDirs = ClaudeBrain.secretPaths.map { ($0 as NSString).expandingTildeInPath }
-        func isSecret(_ path: String) -> Bool {
-            let full = (path as NSString).expandingTildeInPath
-            let name = (full as NSString).lastPathComponent
-            if name == ".env.example" || name == ".env.sample" { return false }
-            if secretDirs.contains(where: { full == $0 || full.hasPrefix($0 + "/") }) { return true }
-            return secretPatterns.contains { name == $0 || name.hasPrefix(".env") || name.hasSuffix($0) }
-        }
-        func inside(_ path: String) -> Bool {
-            let full = ((path as NSString).expandingTildeInPath as NSString).standardizingPath
-            let base = (folder as NSString).standardizingPath
-            return full == base || full.hasPrefix(base + "/")
-        }
-        if tool == "Bash" {
-            let command = input["command"] as? String ?? ""
-            let words = command.split(whereSeparator: { " \t\n;&|()<>\"'`".contains($0) }).map(String.init)
-            if words.contains("sudo") { return "sudo est interdit" }
-            for word in words where word.hasPrefix("/") || word.hasPrefix("~") {
-                let full = (word as NSString).expandingTildeInPath
-                if isSecret(full) { return "accès à un secret (\(word))" }
-                // Hors du dossier, dans ton dossier perso : interdit. (Les chemins système, /tmp, /usr… restent permis.)
-                if full.hasPrefix(home + "/"), !inside(full) { return "chemin hors du dossier de l'agent (\(word))" }
+    static func suggestionLabel(_ suggestions: [[String: Any]]) -> String? {
+        for suggestion in suggestions {
+            switch suggestion["type"] as? String {
+            case "setMode" where suggestion["mode"] as? String == "acceptEdits":
+                return "Oui, toutes les modifs de la session"
+            case "addRules", "replaceRules":
+                let rules = suggestion["rules"] as? [[String: Any]] ?? []
+                guard let rule = rules.first else { continue }
+                let tool = rule["toolName"] as? String ?? ""
+                let content = rule["ruleContent"] as? String
+                let place = (suggestion["destination"] as? String) == "session" ? "pour la session" : "dans ce projet"
+                if let content, !content.isEmpty {
+                    let short = content.count > 50 ? String(content.prefix(49)) + "…" : content
+                    return "Oui, et ne plus demander « \(short) » \(place)"
+                }
+                return "Oui, et ne plus demander pour \(tool) \(place)"
+            case "addDirectories":
+                let dir = (suggestion["directories"] as? [String])?.first.map { ($0 as NSString).lastPathComponent } ?? "ce dossier"
+                return "Oui, et autoriser \(dir)"
+            default:
+                continue
             }
-            if words.contains(where: { !$0.hasPrefix("-") && isSecret($0) }) { return "accès à un fichier secret" }
-            return nil
-        }
-        let path = (input["file_path"] as? String) ?? (input["path"] as? String) ?? (input["notebook_path"] as? String)
-        if let path {
-            if isSecret(path) { return "fichier secret (\((path as NSString).lastPathComponent))" }
-            if !inside(path) { return "fichier hors du dossier de l'agent (\((path as NSString).abbreviatingWithTildeInPath))" }
         }
         return nil
-    }
-
-    /// « Toujours » : pour Bash, les deux premiers mots de la commande ; sinon l'outil.
-    static func alwaysKey(tool: String, input: [String: Any]) -> String {
-        guard tool == "Bash" else { return tool }
-        let words = (input["command"] as? String ?? "").split(separator: " ").prefix(2).joined(separator: " ")
-        return "Bash:" + words
-    }
-
-    static func alwaysLabel(tool: String, input: [String: Any]) -> String {
-        if tool == "Bash" { return "Toujours « \(alwaysKey(tool: tool, input: input).dropFirst(5)) »" }
-        return "Toujours \(tool)"
     }
 
     static func question(tool: String, input: [String: Any], target: String) -> String {
@@ -729,5 +742,52 @@ enum AgentGate {
         case "ExitPlanMode": return "Valider ce plan et passer à l'action ?"
         default: return "Utiliser \(tool) ?" + (target.isEmpty ? "" : " (\(target))")
         }
+    }
+}
+
+// MARK: - Le mode par défaut
+
+/// « Comme dans VS Code » : le mode de tes sessions de l'extension. Elle ne le range pas dans
+/// settings.json ; on le lit donc dans le transcript de ta session VS Code la plus récente
+/// (champ permissionMode), sinon permissions.defaultMode de ~/.claude/settings.json, sinon « default ».
+enum AgentModes {
+    static func resolveDefault() -> String {
+        let fm = FileManager.default
+        let projects = fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
+        let files = ((try? fm.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? [])
+            .flatMap { (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] }
+            .filter { $0.pathExtension == "jsonl" }
+            .sorted { modified($0) > modified($1) }
+        for file in files.prefix(15) {
+            if let mode = vscodeMode(in: file) { return mode }
+        }
+        if let data = try? Data(contentsOf: fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")),
+           let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let mode = (settings["permissions"] as? [String: Any])?["defaultMode"] as? String {
+            return mode
+        }
+        return "default"
+    }
+
+    private static func modified(_ url: URL) -> Date {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+    }
+
+    /// Le dernier permissionMode d'un transcript de l'extension VS Code (entrypoint claude-vscode).
+    static func vscodeMode(in file: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: size > 400_000 ? size - 400_000 : 0)
+        let text = String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self)
+        guard text.contains("\"entrypoint\":\"claude-vscode\"") else { return nil }
+        return lastMode(in: text)
+    }
+
+    static func lastMode(in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #""permissionMode":"([a-zA-Z]+)""#) else { return nil }
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        guard let last = matches.last, let range = Range(last.range(at: 1), in: text) else { return nil }
+        return String(text[range])
     }
 }

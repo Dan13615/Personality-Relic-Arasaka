@@ -119,6 +119,7 @@ struct AgentProgressView: View {
                 Text(subtitle).font(Theme.mono(10)).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
+            if !agent.isExternal { modeMenu }
             iconButton("⤢", help: "Ouvrir dans VS Code", action: onOpenVSCode)
             if !agent.isExternal {
                 iconButton(">_", help: "Continuer dans le terminal", action: onTerminal)
@@ -129,12 +130,36 @@ struct AgentProgressView: View {
         .padding(.horizontal, 12).padding(.vertical, 9)
     }
 
+    /// Le mode d'autorisation, changeable pendant la session (menu, ou Maj+Tab comme dans l'extension).
+    private var modeMenu: some View {
+        ZStack {
+            Button("") { agent.cycleMode() }
+                .keyboardShortcut(.tab, modifiers: .shift)
+                .opacity(0).frame(width: 0, height: 0)
+            Group {
+                if rendering {
+                    Text(AgentOptions.label(of: agent.mode) + " ▾")
+                } else {
+                    Menu {
+                        ForEach(AgentOptions.modes.filter { !$0.value.isEmpty }, id: \.value) { mode in
+                            Button((mode.value == agent.mode ? "✓ " : "") + mode.label) { agent.setMode(mode.value) }
+                        }
+                    } label: { Text(AgentOptions.label(of: agent.mode) + " ▾") }
+                    .menuStyle(.borderlessButton).fixedSize()
+                }
+            }
+            .font(Theme.mono(10)).foregroundStyle(Theme.text)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Capsule().stroke(Theme.magenta.opacity(0.5)))
+            .help("Mode d'autorisation (Maj+Tab pour changer)")
+        }
+    }
+
     private var subtitle: String {
         var parts: [String] = []
         if let host = agent.hostLabel { parts.append("session " + host) }
         if let repo = agent.repo { parts.append("\(repo.name) · \(repo.branchLabel)") }
         if agent.workingDirectory != agent.folder { parts.append("worktree " + (agent.workingDirectory as NSString).lastPathComponent) }
-        parts.append(AgentOptions.modes.first { $0.value == agent.options.mode }?.label ?? agent.options.mode)
         if !agent.options.model.isEmpty { parts.append(agent.options.model) }
         return parts.joined(separator: " · ")
     }
@@ -339,7 +364,10 @@ struct DiffText: View {
 /// La carte d'autorisation, dans la vue d'avancée : la commande ou le diff, et trois boutons.
 struct PermissionCard: View {
     let entry: AgentEntry
-    var onAnswer: (String) -> Void
+    var onAnswer: (String, String?) -> Void
+    /// « Non, et dire quoi faire… » : un champ pour expliquer à Claude ce qu'il doit faire à la place.
+    @State private var explaining = false
+    @State private var explanation = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -349,9 +377,20 @@ struct PermissionCard: View {
             if !entry.detail.isEmpty { DiffText(text: entry.detail) }
             if let answer = entry.answer {
                 Text("→ " + answer).font(Theme.mono(10.5)).foregroundStyle(Theme.dim)
+            } else if explaining {
+                HStack(spacing: 6) {
+                    TextField("Que doit-il faire à la place ?", text: $explanation)
+                        .textFieldStyle(.plain).font(Theme.mono(11.5)).foregroundStyle(Theme.text)
+                        .onSubmit { onAnswer("Non", explanation) }
+                    Button("Envoyer") { onAnswer("Non", explanation) }.buttonStyle(.plain)
+                        .font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
+                }
+                .padding(6).background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
             } else {
                 ButtonRow(buttons: entry.choices.enumerated().map { index, choice in
-                    ChatButton(title: choice, isPrimary: index == 0) { onAnswer(choice) }
+                    ChatButton(title: choice, isPrimary: index == 0) {
+                        if choice.hasPrefix("Non, et") { explaining = true } else { onAnswer(choice, nil) }
+                    }
                 })
             }
         }

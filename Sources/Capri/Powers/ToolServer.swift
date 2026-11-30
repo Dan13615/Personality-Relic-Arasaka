@@ -135,10 +135,6 @@ final class ToolSocketServer {
 /// `tools/call` (exécuter un outil). C'est tout ce dont on a besoin.
 enum MCPServer {
     static func run() -> Never {
-        // `--agent <id>` : relais d'un agent lancé depuis le radar. Il n'expose qu'un outil, `approve`,
-        // qui transmet chaque demande d'autorisation à Capri.app (carte dans la vue de l'agent).
-        let arguments = CommandLine.arguments
-        let agentID = arguments.firstIndex(of: "--agent").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
         while let line = readLine() {
             guard let data = line.data(using: .utf8),
                   let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -153,23 +149,6 @@ enum MCPServer {
                     "capabilities": ["tools": [:]],
                     "serverInfo": ["name": "capri", "version": "0.3"],
                 ])
-            case "tools/list" where agentID != nil:
-                reply(id, result: ["tools": [[
-                    "name": "approve",
-                    "description": "Usage interne de Capri (demande d'autorisation). Ne jamais appeler directement.",
-                    "inputSchema": ["type": "object", "properties": [
-                        "tool_name": ["type": "string"], "input": ["type": "object"], "tool_use_id": ["type": "string"],
-                    ], "required": ["tool_name", "input"]],
-                ]]])
-            case "tools/call" where agentID != nil:
-                let arguments = params["arguments"] as? [String: Any] ?? [:]
-                var text = #"{"behavior":"deny","message":"Capri.app ne répond pas : refusé."}"#
-                ToolSocket.request(["op": "agent-approve", "agent": agentID!, "tool_name": arguments["tool_name"] ?? "",
-                                    "input": arguments["input"] ?? [:]]) { response in
-                    text = response["text"] as? String ?? text
-                    return false
-                }
-                reply(id, result: ["content": [["type": "text", "text": text]]])
             case "tools/list":
                 var tools: [Any] = []
                 let reached = ToolSocket.request(["op": "list"]) { response in

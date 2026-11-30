@@ -824,18 +824,15 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             let rep = NSBitmapImageRep(cgImage: image)
             let ok = (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))) != nil
             send(["ok": ok, "skin": library.skin.rawValue, "pose": scene.currentPose.rawValue, "clip": scene.currentClip3D ?? "-"])
-        case "agent-approve":
-            // Le relais MCP d'un agent demande une autorisation (voir AgentRunner.approve).
-            guard let id = request["agent"] as? String, let agent = agentManager.agent(id: id) else {
-                send(["text": AgentRunner.decision(false, input: [:], message: "Agent inconnu pour Capri.")]); return
-            }
-            let text = await agent.approve(tool: request["tool_name"] as? String ?? "?", input: request["input"] as? [String: Any] ?? [:])
-            send(["text": text])
+        case "debug-agents":
+            // Avant une relance de Capri : y a-t-il un agent au travail ?
+            send(["agents": agentManager.agents.map { "\($0.title) [\($0.light)] \($0.isRunning ? "programme ouvert" : "fermé") \($0.folder)" },
+                  "busy": !agentManager.running.isEmpty])
         case "debug-agent-launch":
             // Test : lancer un agent dans un dossier (à utiliser dans un dépôt jetable).
             guard let folder = request["folder"] as? String, let prompt = request["prompt"] as? String else { send(["ok": false]); return }
             var options = AgentOptions()
-            options.mode = request["mode"] as? String ?? "default"
+            options.mode = request["mode"] as? String ?? ""
             options.model = request["model"] as? String ?? ""
             options.newWorktree = request["worktree"] as? Bool ?? false
             let repo = Git.info(for: folder)
@@ -858,8 +855,11 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
                   "viewed": agent.isViewed, "alerts": alerts.all.map(\.title)])
         case "debug-agent-answer":
             guard let id = request["id"] as? String, let agent = agentManager.agent(id: id), let pending = agent.pendingPermission else { send(["ok": false]); return }
-            agent.answer(pending.id, with: request["choice"] as? String ?? "Autoriser")
-            send(["ok": true])
+            // Le choix est désigné par son numéro (0 = Oui, 1 = la suggestion du CLI…) ou par son texte.
+            let choice = (request["index"] as? Int).flatMap { $0 < pending.choices.count ? pending.choices[$0] : nil }
+                ?? request["choice"] as? String ?? "Oui"
+            agent.answer(pending.id, with: choice, message: request["message"] as? String)
+            send(["ok": true, "choice": choice])
         case "debug-agent-send":
             guard let id = request["id"] as? String, let agent = agentManager.agent(id: id), let prompt = request["prompt"] as? String else { send(["ok": false]); return }
             agentManager.send(prompt, to: agent)

@@ -45,6 +45,9 @@ final class AgentManager: ObservableObject {
     /// Lance un agent dans un dossier.
     @discardableResult
     func launch(folder: String, repo: GitRepoInfo?, options: AgentOptions, prompt: String) -> AgentRunner? {
+        var options = options
+        // « Comme dans VS Code » : le mode de tes sessions de l'extension (auto, default…).
+        if options.mode.isEmpty { options.mode = AgentModes.resolveDefault() }
         let agent = AgentRunner(folder: folder, repo: repo, options: options, title: AgentRunner.title(from: prompt))
         guard let executable else {
             agents.insert(agent, at: 0)
@@ -56,13 +59,13 @@ final class AgentManager: ObservableObject {
         // Chaque changement d'un agent fait se redessiner le bandeau et le panneau.
         subscriptions[agent.id] = agent.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         agents.insert(agent, at: 0)
-        agent.start(prompt: prompt, executable: executable, mcpConfig: mcpConfig(for: agent))
+        agent.start(prompt: prompt, executable: executable, mcpConfig: nil)
         return agent
     }
 
     func send(_ prompt: String, to agent: AgentRunner) {
         guard let executable else { return }
-        agent.send(prompt, executable: executable, mcpConfig: mcpConfig(for: agent))
+        agent.send(prompt, executable: executable, mcpConfig: nil)
     }
 
     /// ✕ : ferme le programme et retire l'agent de la liste (la session reste reprenable dans claude).
@@ -158,7 +161,9 @@ final class AgentManager: ObservableObject {
     @discardableResult
     func continueHere(_ viewer: AgentRunner, prompt: String) -> AgentRunner? {
         guard let sessionID = viewer.externalSessionID, let executable else { return nil }
-        let agent = AgentRunner(folder: viewer.folder, repo: viewer.repo, options: AgentOptions(), title: viewer.title)
+        var options = AgentOptions()
+        options.mode = AgentModes.resolveDefault()
+        let agent = AgentRunner(folder: viewer.folder, repo: viewer.repo, options: options, title: viewer.title)
         agent.seed(entries: viewer.entries + [AgentEntry(id: UUID().uuidString, kind: .notice,
                                                          text: "↳ Suite dans Capri (copie de la session \(viewer.hostLabel ?? ""))")],
                    tasks: viewer.tasks)
@@ -166,7 +171,7 @@ final class AgentManager: ObservableObject {
         agent.onNeedsPermission = { [weak self] in self?.onNeedsPermission($0) }
         subscriptions[agent.id] = agent.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         agents.insert(agent, at: 0)
-        agent.start(prompt: prompt, executable: executable, mcpConfig: mcpConfig(for: agent), forkFrom: sessionID)
+        agent.start(prompt: prompt, executable: executable, mcpConfig: nil, forkFrom: sessionID)
         return agent
     }
 
@@ -183,17 +188,6 @@ final class AgentManager: ObservableObject {
 
     /// Les sessions qui appartiennent à Capri : leurs hooks sont ignorés (Capri a sa propre alerte).
     func owns(sessionID: String) -> Bool { agents.contains { $0.sessionID == sessionID } }
-
-    /// La config MCP qui branche l'outil `approve` de cet agent sur Capri (relais `Capri --mcp-server --agent <id>`).
-    private func mcpConfig(for agent: AgentRunner) -> String? {
-        guard agent.options.mode != "bypassPermissions" else { return nil }
-        let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
-        let config: [String: Any] = ["mcpServers": ["capri_agent": [
-            "type": "stdio", "command": executable, "args": ["--mcp-server", "--agent", agent.id.uuidString],
-        ]]]
-        let data = (try? JSONSerialization.data(withJSONObject: config)) ?? Data()
-        return String(decoding: data, as: UTF8.self)
-    }
 
     // MARK: Sessions externes
 
