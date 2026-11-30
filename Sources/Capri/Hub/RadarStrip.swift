@@ -61,51 +61,66 @@ final class RadarStripState: ObservableObject {
     init(screenID: CGDirectDisplayID) { self.screenID = screenID }
 }
 
-// MARK: - Le chef des bandeaux
+// MARK: - Le chef du bandeau
 
-/// Un bandeau par écran, juste sous la barre des menus, centré.
+/// UN seul bandeau, juste sous la barre des menus, centré sur l'écran où tu travailles : celui de
+/// la fenêtre au premier plan (on attend qu'il soit stable 1 s pour ne pas sautiller), ou l'écran
+/// choisi dans le menu « Écran du bandeau ».
 ///
-/// Les fenêtres sont (re)créées quand les écrans changent et au réveil, toujours depuis la boucle
+/// La fenêtre est (re)placée quand les écrans changent et au réveil, toujours depuis la boucle
 /// principale (`DispatchQueue.main.async`), jamais depuis une boucle de rendu : déplacer une fenêtre
 /// pendant que SpriteKit dessine avait figé Capri le 9 novembre (voir PetController).
 @MainActor
 final class RadarStripController {
     private let hub: Hub
-    private var strips: [CGDirectDisplayID: (panel: RadarPanel, state: RadarStripState, host: NSView)] = [:]
-    private var sizes: [CGDirectDisplayID: CGSize] = [:]
-    private var collapseWork: [CGDirectDisplayID: DispatchWorkItem] = [:]
+    private let agents: AgentManager
+    private let state = RadarStripState(screenID: 0)
+    private var panel: RadarPanel?
+    private var host: NSView?
+    private var size: CGSize?
+    private var collapseWork: DispatchWorkItem?
     private var subscriptions: Set<AnyCancellable> = []
     private var observers: [NSObjectProtocol] = []
+    private var screenTimer: Timer?
+    /// L'écran candidat (fenêtre au premier plan) et depuis quand il l'est : on change après 1 s.
+    private var pending: (id: CGDirectDisplayID, since: Date)?
     private(set) var isRunning = false
-    /// Clic sur la pastille « Capri » d'un écran : ouvrir/fermer la discussion sous ce bandeau.
-    var onCapri: (CGDirectDisplayID) -> Void = { _ in }
+    /// L'écran du bandeau.
+    private(set) var screenID: CGDirectDisplayID?
+
+    /// Clic sur « CAPRI » : ouvrir/fermer le détail (sessions, dépôts, nouvel agent).
+    var onCapri: () -> Void = {}
     /// Le menu habituel de Capri (clic droit sur le bandeau, ou bouton ⋯).
     var menuProvider: () -> NSMenu? = { nil }
-    /// Le bandeau a bougé ou changé de taille : les alertes et la bulle accrochées dessous suivent.
+    /// Le bandeau a bougé ou changé de taille / d'écran : les alertes et le panneau suivent.
     var onLayout: () -> Void = {}
-
-    /// Clic sur un dépôt, un worktree ou sa branche : le lanceur d'agent pour ce dossier.
-    var onLaunch: (GitRepoInfo, CGDirectDisplayID) -> Void = { _, _ in }
-    /// Clic sur la lumière d'un agent de Capri : sa vue d'avancée.
-    var onOpenAgent: (AgentRunner, CGDirectDisplayID) -> Void = { _, _ in }
-    /// Clic sur la lumière d'une session externe : sa fenêtre VS Code devant.
+    /// Le nom de l'écran choisi dans le menu (vide = « Celui où je travaille »).
+    var preferredScreenName: () -> String = { "" }
+    /// Clic sur un dépôt, un worktree ou sa branche : une nouvelle discussion dans ce dossier.
+    var onLaunch: (GitRepoInfo) -> Void = { _ in }
+    /// Clic sur une session de Capri : sa discussion dans le panneau de droite.
+    var onOpenAgent: (AgentRunner) -> Void = { _ in }
+    /// Clic sur une session externe : sa fenêtre VS Code devant.
     var onExternal: (ExternalSession) -> Void = { _ in }
-    private let agents: AgentManager
 
     init(hub: Hub, agents: AgentManager) {
         self.hub = hub
         self.agents = agents
+        state.isPrimary = true
     }
+
+    var screen: NSScreen? { NSScreen.screens.first { $0.displayID == screenID } }
 
     func start() {
         guard !isRunning else { return }
         isRunning = true
         hub.start()
-        rebuildPanels()
-        // À chaque changement du hub, on montre ou cache les bandeaux (un écran sans VS Code n'a rien).
+        screenID = Self.chooseScreen(preferred: preferredScreenName(), frontmost: Self.frontmostWindowScreen(),
+                                     screens: NSScreen.screens)?.displayID
+        buildPanel()
         hub.$screens.combineLatest(hub.$trusted)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateVisibility() } }
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.show() } }
             .store(in: &subscriptions)
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -114,10 +129,13 @@ final class RadarStripController {
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.screensChanged() }
         })
-        // Retour dans une app : si tu viens d'autoriser Capri dans les Réglages, on le voit tout de suite.
+        // Retour dans une app : autorisation peut-être accordée, et peut-être un autre écran.
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.hub.recheckTrust() }
+            MainActor.assumeIsolated { self?.hub.recheckTrust(); self?.checkScreen() }
         })
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkScreen() } }
+        RunLoop.main.add(timer, forMode: .common)
+        screenTimer = timer
     }
 
     func stop() {
@@ -129,93 +147,147 @@ final class RadarStripController {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         observers.removeAll()
-        for strip in strips.values { strip.panel.orderOut(nil) }
-        strips.removeAll()
-        sizes.removeAll()
+        screenTimer?.invalidate()
+        screenTimer = nil
+        panel?.orderOut(nil)
+        panel = nil
+        host = nil
+        size = nil
         hub.stop()
+    }
+
+    /// Menu « Écran du bandeau » : on applique tout de suite.
+    func preferenceChanged() {
+        pending = nil
+        if let target = Self.chooseScreen(preferred: preferredScreenName(), frontmost: Self.frontmostWindowScreen(), screens: NSScreen.screens) {
+            move(to: target.displayID)
+        }
     }
 
     private func screensChanged() {
         // Au réveil, macOS réarrange parfois les écrans en plusieurs fois : on refait aussi 2 s après.
-        DispatchQueue.main.async { [weak self] in self?.rebuildPanels(); self?.hub.screensChanged() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.rebuildPanels(); self?.hub.screensChanged() }
+        let redo = { [weak self] in
+            guard let self, self.isRunning else { return }
+            if self.screen == nil { self.screenID = NSScreen.screens.first?.displayID }
+            self.hub.screensChanged()
+            self.place()
+            self.onLayout()
+        }
+        DispatchQueue.main.async(execute: redo)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: redo)
     }
 
-    /// Crée un bandeau pour chaque nouvel écran, retire ceux des écrans débranchés, replace le reste.
-    private func rebuildPanels() {
-        guard isRunning else { return }
-        let screens = NSScreen.screens
-        let ids = Set(screens.map(\.displayID))
-        for (id, strip) in strips where !ids.contains(id) {
-            strip.panel.orderOut(nil)
-            strips[id] = nil
-            sizes[id] = nil
+    // MARK: Quel écran ?
+
+    /// L'écran voulu : celui choisi par son nom dans le menu (s'il est branché), sinon celui de la
+    /// fenêtre au premier plan, sinon le principal.
+    static func chooseScreen(preferred: String, frontmost: NSScreen?, screens: [NSScreen]) -> NSScreen? {
+        if !preferred.isEmpty, let named = screens.first(where: { $0.localizedName == preferred }) { return named }
+        return frontmost ?? screens.first
+    }
+
+    /// L'écran de la fenêtre au premier plan. CGWindowList donne la position des fenêtres sans
+    /// aucune autorisation (seuls leurs titres en demanderaient une) ; la première fenêtre « normale »
+    /// (couche 0) de l'app active, dans l'ordre de superposition, est celle de devant.
+    static func frontmostWindowScreen() -> NSScreen? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != getpid(),   // Capri elle-même : on ne bouge pas
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+              let primary = NSScreen.screens.first else { return nil }
+        for info in list {
+            guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == app.processIdentifier,
+                  (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 100, rect.height > 100 else { continue }
+            // Mêmes coordonnées que l'Accessibilité (origine en haut à gauche de l'écran principal).
+            let frame = WindowWatcher.cocoaFrame(fromAX: rect, primaryScreenHeight: primary.frame.height)
+            return Hub.screen(for: frame, among: NSScreen.screens)
         }
-        for (index, screen) in screens.enumerated() {
-            let id = screen.displayID
-            if strips[id] == nil {
-                let state = RadarStripState(screenID: id)
-                let panel = RadarPanel()
-                let view = RadarStripView(hub: hub, agents: agents, state: state,
-                                          onRaise: { [weak self] window in self?.hub.raise(window) },
-                                          onLaunch: { [weak self] repo in self?.onLaunch(repo, id) },
-                                          onOpenAgent: { [weak self] agent in self?.onOpenAgent(agent, id) },
-                                          onExternal: { [weak self] session in self?.onExternal(session) },
-                                          onSize: { [weak self] size in self?.contentSized(size, screen: id) },
-                                          onCapri: { [weak self] in self?.onCapri(id) },
-                                          onMenu: { [weak self] in self?.popUpMenu(at: nil, in: nil) })
-                let host = RadarHostingView(rootView: view)
-                host.sizingOptions = []   // c'est nous qui donnons sa taille à la fenêtre
-                host.onHover = { [weak self] inside in self?.hover(inside, screen: id) }
-                host.onMenu = { [weak self] event, view in self?.popUpMenu(at: event, in: view) }
-                panel.contentView = host
-                strips[id] = (panel, state, host)
+        return nil
+    }
+
+    /// Appelé toutes les 0,5 s et quand l'app active change : le bandeau suit l'écran où tu travailles,
+    /// mais seulement quand cet écran est le même depuis 1 s.
+    private func checkScreen() {
+        guard isRunning, preferredScreenName().isEmpty || !NSScreen.screens.contains(where: { $0.localizedName == preferredScreenName() }) else { return }
+        guard let target = Self.frontmostWindowScreen()?.displayID, target != screenID else { pending = nil; return }
+        if let pending, pending.id == target {
+            if Date().timeIntervalSince(pending.since) >= 1 {
+                self.pending = nil
+                move(to: target)
             }
-            strips[id]?.state.isPrimary = index == 0
+        } else {
+            pending = (target, Date())
         }
-        updateVisibility()
     }
 
-    private func updateVisibility() {
-        guard isRunning else { return }
-        for (id, strip) in strips {
-            // Le bandeau est toujours là quand le radar est allumé : sa pastille « Capri » remplace
-            // l'avatar (discussion, menu), même sur un écran sans VS Code.
-            place(id)
-            if !strip.panel.isVisible { strip.panel.orderFrontRegardless() }
-        }
+    private func move(to id: CGDirectDisplayID) {
+        guard id != screenID else { return }
+        screenID = id
+        state.expanded = false
+        place()
+        onLayout()
+    }
+
+    // MARK: Fenêtre
+
+    private func buildPanel() {
+        let panel = RadarPanel()
+        let view = RadarStripView(hub: hub, agents: agents, state: state,
+                                  onRaise: { [weak self] window in self?.hub.raise(window) },
+                                  onLaunch: { [weak self] repo in self?.onLaunch(repo) },
+                                  onOpenAgent: { [weak self] agent in self?.onOpenAgent(agent) },
+                                  onExternal: { [weak self] session in self?.onExternal(session) },
+                                  onSize: { [weak self] size in self?.contentSized(size) },
+                                  onCapri: { [weak self] in self?.state.expanded.toggle(); self?.onCapri() },
+                                  onMenu: { [weak self] in self?.popUpMenu(at: nil, in: nil) },
+                                  screenName: { [weak self] in self?.screen?.localizedName })
+        let host = RadarHostingView(rootView: view)
+        host.sizingOptions = []   // c'est nous qui donnons sa taille à la fenêtre
+        host.onHover = { [weak self] inside in self?.hover(inside) }
+        host.onMenu = { [weak self] event, view in self?.popUpMenu(at: event, in: view) }
+        panel.contentView = host
+        self.panel = panel
+        self.host = host
+        show()
+    }
+
+    private func show() {
+        guard isRunning, let panel else { return }
+        place()
+        if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
     /// SwiftUI nous dit la taille de son contenu : on ajuste la fenêtre, au prochain tour de boucle
     /// (changer la taille d'une fenêtre PENDANT que SwiftUI la met en page est interdit).
-    private func contentSized(_ size: CGSize, screen id: CGDirectDisplayID) {
+    private func contentSized(_ newSize: CGSize) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.sizes[id] != size else { return }
-            self.sizes[id] = size
-            self.place(id)
+            guard let self, self.size != newSize else { return }
+            self.size = newSize
+            self.place()
         }
     }
 
     /// Juste sous la barre des menus (le haut de `visibleFrame`), centré sur l'écran.
-    private func place(_ id: CGDirectDisplayID) {
-        guard let strip = strips[id], let screen = NSScreen.screens.first(where: { $0.displayID == id }) else { return }
-        let size = sizes[id] ?? strip.host.fittingSize
+    private func place() {
+        guard let panel, let host, let screen = screen ?? NSScreen.screens.first else { return }
+        let size = self.size ?? host.fittingSize
         guard size.width > 0, size.height > 0 else { return }
         let top = screen.visibleFrame.maxY
         let frame = NSRect(x: (screen.frame.midX - size.width / 2).rounded(), y: (top - size.height).rounded(),
                            width: size.width.rounded(.up), height: size.height.rounded(.up))
-        if strip.panel.frame != frame {
-            strip.panel.setFrame(frame, display: true)
+        if panel.frame != frame {
+            panel.setFrame(frame, display: true)
             onLayout()
         }
     }
 
-    /// Le point sous le bandeau REPLIÉ d'un écran : la bulle et les alertes s'y accrochent.
-    /// On part du haut (8 points de marge pour le halo, puis 26 de pastille) : quand le bandeau se
-    /// déplie au survol, il passe par-dessus un moment, mais la bulle ne saute pas pendant que tu tapes.
-    func anchor(for id: CGDirectDisplayID) -> CGPoint? {
-        guard isRunning, let strip = strips[id], strip.panel.isVisible else { return nil }
-        return CGPoint(x: strip.panel.frame.midX, y: strip.panel.frame.maxY - 8 - 26)
+    /// Le point sous le bandeau REPLIÉ : la bulle de discussion et les alertes s'y accrochent.
+    /// On part du haut (8 points de marge pour le halo, puis 28 d'encart) : quand le bandeau se
+    /// déplie au survol, il passe par-dessus un moment, mais rien ne saute pendant que tu tapes.
+    func anchor(for id: CGDirectDisplayID?) -> CGPoint? {
+        guard isRunning, let panel, panel.isVisible, id == nil || id == screenID else { return nil }
+        return CGPoint(x: panel.frame.midX, y: panel.frame.maxY - 8 - 28)
     }
 
     /// Affiche le menu de Capri sous la souris.
@@ -230,15 +302,15 @@ final class RadarStripController {
 
     /// Survol : on déplie tout de suite, on replie un peu après la sortie (sinon le bandeau
     /// clignoterait quand la souris frôle son bord pendant qu'il change de taille).
-    private func hover(_ inside: Bool, screen id: CGDirectDisplayID) {
-        guard let state = strips[id]?.state, hub.trusted else { return }
-        collapseWork[id]?.cancel()
+    private func hover(_ inside: Bool) {
+        guard hub.trusted else { return }
+        collapseWork?.cancel()
         if inside {
             state.expanded = true
         } else {
-            let work = DispatchWorkItem { [weak state] in state?.expanded = false }
-            collapseWork[id] = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+            let work = DispatchWorkItem { [weak self] in self?.state.expanded = false }
+            collapseWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
         }
     }
 }
@@ -258,6 +330,39 @@ struct NeonPillBackground: View {
     }
 }
 
+/// Une session affichée dans le bandeau : un agent de Capri ou une session Claude externe.
+struct RadarSession: Identifiable {
+    let id: String
+    var light: AgentLight
+    var title: String
+    var branch: String?
+    var folder: String
+    var startedAt: Date
+    var isCapri: Bool
+    /// Elle travaille dans un dossier de la fenêtre VS Code au premier plan.
+    var isFrontWindow = false
+    var agent: AgentRunner?
+    var external: ExternalSession?
+
+    var isActive: Bool { light == .working || light == .waiting || light == .finished }
+}
+
+/// Quelle session montrer dans l'encart replié (et combien d'autres sont actives, le « +N »).
+enum RadarSummary {
+    /// 1. une session qui attend ta permission ; 2. celle de la fenêtre VS Code de devant si elle
+    /// travaille ; 3. le dernier agent de Capri qui travaille ou a fini (pas encore vu) ;
+    /// 4. la dernière session.
+    static func pick(_ sessions: [RadarSession]) -> (session: RadarSession?, others: Int) {
+        let latest = sessions.sorted { $0.startedAt > $1.startedAt }
+        let chosen = latest.first { $0.light == .waiting }
+            ?? latest.first { $0.isFrontWindow && $0.light == .working }
+            ?? latest.first { $0.isCapri && ($0.light == .working || $0.light == .finished) }
+            ?? latest.first
+        let others = sessions.filter { $0.isActive && $0.id != chosen?.id }.count
+        return (chosen, others)
+    }
+}
+
 struct RadarStripView: View {
     @ObservedObject var hub: Hub
     @ObservedObject var agents: AgentManager
@@ -269,8 +374,40 @@ struct RadarStripView: View {
     var onSize: (CGSize) -> Void
     var onCapri: () -> Void = {}
     var onMenu: () -> Void = {}
+    var screenName: () -> String? = { nil }
 
-    private var windows: [RadarWindow] { hub.screens.first { $0.id == state.screenID }?.windows ?? [] }
+    /// Toutes les fenêtres VS Code, de tous les écrans (avec le nom de leur écran).
+    private var windows: [(window: RadarWindow, screen: String)] {
+        hub.screens.flatMap { screen in
+            let name = NSScreen.screens.first { $0.displayID == screen.id }?.localizedName ?? "?"
+            return screen.windows.map { ($0, name) }
+        }
+    }
+
+    /// La fenêtre VS Code au premier plan (si VS Code est l'app active).
+    private var frontWindow: RadarWindow? {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              WindowWatcher.bundleIDs.contains(front.bundleIdentifier ?? "") else { return nil }
+        return windows.map(\.window).first { $0.window.isFocused && $0.window.pid == front.processIdentifier }
+    }
+
+    /// Toutes les sessions : agents de Capri et sessions externes.
+    private var sessions: [RadarSession] {
+        let repos = windows.flatMap { $0.window.groups.flatMap(\.all) }
+        let frontPaths = Set(frontWindow?.groups.flatMap { $0.all.map(\.path) } ?? [])
+        let mine = agents.agents.map { agent in
+            RadarSession(id: agent.id.uuidString, light: agent.light, title: agent.title, branch: agent.repo?.branchLabel,
+                         folder: agent.folder, startedAt: agent.startedAt, isCapri: true,
+                         isFrontWindow: frontPaths.contains(agent.folder), agent: agent)
+        }
+        let others = agents.externals.map { session in
+            RadarSession(id: session.id, light: session.light ?? .idle, title: session.name,
+                         branch: repos.first { $0.path == session.cwd }?.branchLabel,
+                         folder: session.cwd, startedAt: session.startedAt, isCapri: false,
+                         isFrontWindow: frontPaths.contains(session.cwd), external: session)
+        }
+        return mine + others
+    }
 
     var body: some View {
         content
@@ -279,21 +416,23 @@ struct RadarStripView: View {
             .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize($0) }
     }
 
+    /// UN seul encart : « CAPRI · session · branche », qui se déplie vers le bas.
     @ViewBuilder private var content: some View {
-        HStack(alignment: .top, spacing: 6) {
-            capriPill
-            // Les agents qui ne sont dans aucune fenêtre VS Code de cet écran… s'affichent sur l'écran principal.
-            if state.isPrimary {
-                ForEach(orphanAgents) { agent in agentPill(agent) }
+        VStack(alignment: .leading, spacing: 0) {
+            capsule
+            if hub.trusted && state.expanded {
+                Rectangle().fill(Theme.magenta.opacity(0.3)).frame(height: 1).padding(.horizontal, 10)
+                expandedView
             }
-            radarContent
         }
+        .background(NeonPillBackground(radius: 14))
     }
 
-    /// La pastille « Capri » : elle remplace l'avatar quand le radar est allumé.
-    /// Clic = discussion sous le bandeau ; ⋯ (ou clic droit) = son menu.
-    private var capriPill: some View {
-        HStack(spacing: 4) {
+    // MARK: Replié
+
+    private var capsule: some View {
+        let summary = RadarSummary.pick(sessions)
+        return HStack(spacing: 6) {
             Button(action: onCapri) {
                 HStack(spacing: 5) {
                     Circle().fill(Theme.green).frame(width: 6, height: 6).shadow(color: Theme.green, radius: 3)
@@ -302,125 +441,148 @@ struct RadarStripView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Discuter avec Capri (⌃⌥C)")
+            .help("Sessions, dépôts et nouvel agent (⌃⌥C : discuter avec Capri)")
+            if !hub.trusted {
+                separator
+                Text("Autorise Capri dans Réglages > Confidentialité et sécurité > Accessibilité").foregroundStyle(Theme.text)
+                Button("Ouvrir") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.plain).fontWeight(.bold).foregroundStyle(Theme.green)
+            } else if let session = summary.session {
+                separator
+                Button { open(session) } label: {
+                    HStack(spacing: 5) {
+                        AgentLightView(light: session.light)
+                        Text(session.title).foregroundStyle(Theme.text).frame(maxWidth: 260)
+                        if let branch = session.branch {
+                            Text("·").foregroundStyle(Theme.dim)
+                            Text(branch).foregroundStyle(Theme.magenta)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if summary.others > 0 {
+                    Text("+\(summary.others)").font(Theme.mono(10, .bold)).foregroundStyle(Theme.dim)
+                        .help("\(summary.others) autre(s) session(s) active(s)")
+                }
+            } else if let repo = (frontWindow ?? windows.first?.window)?.primary {
+                // Pas de session : le dépôt de la fenêtre VS Code de devant.
+                separator
+                Text(repo.name).foregroundStyle(Theme.text)
+                separator
+                Text(repo.branchLabel).foregroundStyle(Theme.magenta)
+            }
             Button(action: onMenu) {
                 Text("⋯").font(Theme.mono(12, .bold)).foregroundStyle(Theme.dim).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Le menu de Capri")
         }
-        .padding(.horizontal, 10).frame(height: 24)
-        .background(NeonPillBackground(radius: 12))
-    }
-
-    @ViewBuilder private var radarContent: some View {
-        if !hub.trusted {
-            if state.isPrimary { permissionPill }
-        } else if state.expanded {
-            expandedView
-        } else {
-            collapsedView
-        }
-    }
-
-    // Sans l'autorisation d'Accessibilité, le radar est aveugle : on explique quoi faire.
-    private var permissionPill: some View {
-        HStack(spacing: 10) {
-            Text("◉ RADAR").font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
-            Text("Autorise Capri dans Réglages > Confidentialité et sécurité > Accessibilité")
-                .font(Theme.mono(11)).foregroundStyle(Theme.text)
-            Button("Ouvrir") {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                    NSWorkspace.shared.open(url)
-                }
-            }
-            .buttonStyle(.plain)
-            .font(Theme.mono(11, .bold))
-            .foregroundStyle(Theme.green)
-        }
-        .padding(.horizontal, 12).frame(height: 28)
-        .background(NeonPillBackground(radius: 14))
-    }
-
-    // Replié : une pastille par fenêtre VS Code, « repo · branche · N modifiés ».
-    private var collapsedView: some View {
-        HStack(spacing: 6) {
-            ForEach(windows) { window in
-                pill(window)
-                    .onTapGesture { state.expanded = true }
-            }
-        }
-    }
-
-    private func pill(_ window: RadarWindow) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(dotColor(window.primary)).frame(width: 6, height: 6)
-            Text(window.primary?.name ?? window.fallbackName).foregroundStyle(Theme.text)
-            if let repo = window.primary {
-                Text("·").foregroundStyle(Theme.dim)
-                Text(repo.branchLabel).foregroundStyle(Theme.magenta)
-                Text("·").foregroundStyle(Theme.dim)
-                Text(repo.changedLabel).foregroundStyle(repo.changed > 0 ? Theme.amber : Theme.dim)
-                if let sync = repo.syncLabel { Text(sync).foregroundStyle(Theme.green) }
-            }
-            if window.window.folders.count > 1 {
-                Text("+\(window.window.folders.count - 1)").foregroundStyle(Theme.dim)
-            }
-            // Les agents qui travaillent dans les dépôts de cette fenêtre : lumière + titre du plus actif.
-            let active = activity(in: window)
-            if !active.isEmpty {
-                Text("│").foregroundStyle(Theme.dim.opacity(0.5))
-                ForEach(Array(active.prefix(3).enumerated()), id: \.offset) { _, item in AgentLightView(light: item.light) }
-                if let title = active.first?.title { Text(title).foregroundStyle(Theme.text.opacity(0.85)).frame(maxWidth: 160) }
-            }
-        }
         .font(Theme.mono(11))
         .lineLimit(1)
-        .padding(.horizontal, 10).frame(height: 24)
-        .background(NeonPillBackground(radius: 12))
+        .padding(.horizontal, 12).frame(height: 28)
         .contentShape(Rectangle())
+        .onTapGesture { if hub.trusted { state.expanded.toggle() } }
     }
 
-    // Déplié : chaque fenêtre, ses dépôts, leurs worktrees et sous-modules. Un clic = la fenêtre devant.
+    private var separator: some View { Text("·").foregroundStyle(Theme.dim) }
+
+    private func open(_ session: RadarSession) {
+        if let agent = session.agent { onOpenAgent(agent) } else if let external = session.external { onExternal(external) }
+    }
+
+    // MARK: Déplié
+
+    /// Les sessions d'abord, puis les dépôts (avec worktrees et sous-modules) de tous les écrans,
+    /// puis « ＋ Nouvel agent… ». Clic sur une session = sa discussion ; sur un dépôt = une nouvelle.
     private var expandedView: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(windows) { window in
-                VStack(alignment: .leading, spacing: 3) {
-                    Button { onRaise(window) } label: {
-                        HStack(spacing: 6) {
-                            Text("▣").foregroundStyle(Theme.magenta)
-                            Text(windowLabel(window))
-                                .foregroundStyle(Theme.dim).lineLimit(1).frame(maxWidth: 360, alignment: .leading)
+        let list = sessions.sorted { rank($0) == rank($1) ? $0.startedAt > $1.startedAt : rank($0) < rank($1) }
+        return VStack(alignment: .leading, spacing: 8) {
+            if !list.isEmpty {
+                Text("SESSIONS").font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.magenta)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(list.prefix(12)) { session in
+                        Button { open(session) } label: {
+                            HStack(spacing: 6) {
+                                AgentLightView(light: session.light)
+                                Text(session.title).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: 260, alignment: .leading)
+                                if let branch = session.branch { Text(branch).foregroundStyle(Theme.magenta).lineLimit(1) }
+                                Spacer(minLength: 8)
+                                Text(session.isCapri ? "capri" : (session.external?.kind ?? "")).font(Theme.mono(9.5)).foregroundStyle(Theme.dim)
+                            }
+                            .contentShape(Rectangle())
                         }
-                    }
-                    .buttonStyle(.plain)
-                    if window.groups.isEmpty {
-                        Text("   (pas de dépôt git)").foregroundStyle(Theme.dim)
-                    }
-                    ForEach(window.groups) { group in
-                        row(group.main, prefix: "", window: window)
-                        ForEach(group.worktrees) { row($0, prefix: "  ⎇ ", window: window) }
-                        ForEach(group.submodules) { row($0, prefix: "  ◫ ", window: window) }
+                        .buttonStyle(.plain)
+                        .help(session.folder)
                     }
                 }
             }
+            if !windows.isEmpty {
+                Text("DÉPÔTS").font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.magenta).padding(.top, list.isEmpty ? 0 : 4)
+                ForEach(windows, id: \.window.id) { entry in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Button { onRaise(entry.window) } label: {
+                            HStack(spacing: 6) {
+                                Text("▣").foregroundStyle(Theme.magenta)
+                                Text(windowLabel(entry.window)).foregroundStyle(Theme.dim).lineLimit(1).frame(maxWidth: 300, alignment: .leading)
+                                if hub.screens.count > 1 {
+                                    Text(entry.screen).font(Theme.mono(9)).foregroundStyle(Theme.dim.opacity(0.8))
+                                        .padding(.horizontal, 5).background(Capsule().stroke(Theme.dim.opacity(0.4)))
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        if entry.window.groups.isEmpty {
+                            Text("   (pas de dépôt git)").foregroundStyle(Theme.dim)
+                        }
+                        ForEach(entry.window.groups) { group in
+                            row(group.main, prefix: "", window: entry.window)
+                            ForEach(group.worktrees) { row($0, prefix: "  ⎇ ", window: entry.window) }
+                            ForEach(group.submodules) { row($0, prefix: "  ◫ ", window: entry.window) }
+                        }
+                    }
+                }
+            }
+            Menu {
+                ForEach(allRepos) { repo in Button("\(repo.name) · \(repo.branchLabel)") { onLaunch(repo) } }
+            } label: {
+                Text("＋ Nouvel agent…").font(Theme.mono(11, .bold)).foregroundStyle(Theme.green)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(allRepos.isEmpty)
         }
         .font(Theme.mono(11))
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .frame(minWidth: 320, alignment: .leading)
-        .background(NeonPillBackground(radius: 12))
+        .frame(minWidth: 380, alignment: .leading)
     }
 
-    /// Le titre de la fenêtre sans le chemin (déjà visible dans les lignes) : « fichier · dossier ».
+    private func rank(_ session: RadarSession) -> Int {
+        switch session.light { case .waiting: 0; case .working: 1; case .finished: 2; case .error: 3; case .idle: 4 }
+    }
+
+    private var allRepos: [GitRepoInfo] {
+        var result: [GitRepoInfo] = []
+        for repo in windows.flatMap({ $0.window.groups.flatMap(\.all) }) where !result.contains(where: { $0.path == repo.path }) {
+            result.append(repo)
+        }
+        return result
+    }
+
+    /// Le titre de la fenêtre sans le chemin : « fichier · dossier ».
     private func windowLabel(_ window: RadarWindow) -> String {
         let parts = WindowWatcher.parseTitle(window.window.title).segments.filter { !$0.hasPrefix("/") && !$0.hasPrefix("~/") }
         return parts.isEmpty ? "VS Code" : parts.joined(separator: " · ")
     }
 
-    /// Une ligne : clic = lancer un agent ICI ; ↗ = la fenêtre VS Code devant ; les lumières des agents
-    /// de ce dossier (clic = leur vue d'avancée, ou leur fenêtre pour une session externe).
+    /// Une ligne : clic = nouvelle discussion ICI ; les lumières des sessions de ce dossier ; ↗ = VS Code devant.
     private func row(_ repo: GitRepoInfo, prefix: String, window: RadarWindow) -> some View {
         let isOpen = window.openPaths.contains(repo.path)
+        let here = sessions.filter { $0.folder == repo.path && $0.light != .idle }
         return HStack(spacing: 6) {
             Button { onLaunch(repo) } label: {
                 HStack(spacing: 6) {
@@ -433,72 +595,16 @@ struct RadarStripView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Lancer un agent dans \(repo.path)")
-            ForEach(agentsIn(repo.path)) { agent in
-                Button { onOpenAgent(agent) } label: {
-                    HStack(spacing: 4) {
-                        AgentLightView(light: agent.light)
-                        Text(agent.title).foregroundStyle(Theme.text.opacity(0.85)).lineLimit(1).frame(maxWidth: 170, alignment: .leading)
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-            ForEach(agents.externals.filter { $0.cwd == repo.path && $0.light != nil }) { session in
-                Button { onExternal(session) } label: {
-                    HStack(spacing: 4) {
-                        AgentLightView(light: session.light ?? .idle)
-                        Text(session.name).foregroundStyle(Theme.dim).lineLimit(1).frame(maxWidth: 140, alignment: .leading)
-                    }
-                }
-                .buttonStyle(.plain)
-                .help("Session \(session.kind) : clic = sa fenêtre")
+            .help("Nouvelle discussion dans \(repo.path)")
+            ForEach(here) { session in
+                Button { open(session) } label: { AgentLightView(light: session.light) }
+                    .buttonStyle(.plain)
+                    .help(session.title)
             }
             Spacer(minLength: 0)
             Button { onRaise(window) } label: { Text("↗").foregroundStyle(Theme.dim) }
                 .buttonStyle(.plain)
                 .help("Mettre la fenêtre VS Code devant")
         }
-    }
-
-    // MARK: Agents dans le bandeau
-
-    /// Les agents de Capri qui travaillent dans ce dossier (ou dans un worktree créé depuis lui).
-    private func agentsIn(_ path: String) -> [AgentRunner] {
-        agents.agents.filter { $0.folder == path }
-    }
-
-    private struct Activity { let light: AgentLight; let title: String }
-
-    /// Agents et sessions externes actifs dans les dépôts d'une fenêtre (les plus urgents d'abord).
-    private func activity(in window: RadarWindow) -> [Activity] {
-        let paths = Set(window.groups.flatMap { $0.all.map(\.path) })
-        let mine = agents.agents.filter { paths.contains($0.folder) && $0.light != .idle }.map { Activity(light: $0.light, title: $0.title) }
-        let others = agents.externals.filter { paths.contains($0.cwd) }.compactMap { s in s.light.map { Activity(light: $0, title: s.name) } }
-        let rank: (AgentLight) -> Int = { switch $0 { case .waiting: 0; case .working: 1; case .error: 2; case .finished: 3; case .idle: 4 } }
-        return (mine + others).sorted { rank($0.light) < rank($1.light) }
-    }
-
-    /// Les agents de Capri dont le dossier n'est dans aucune fenêtre VS Code.
-    private var orphanAgents: [AgentRunner] {
-        let paths = Set(hub.screens.flatMap { $0.windows.flatMap { $0.groups.flatMap { $0.all.map(\.path) } } })
-        return agents.agents.filter { !paths.contains($0.folder) && $0.light != .idle }
-    }
-
-    private func agentPill(_ agent: AgentRunner) -> some View {
-        Button { onOpenAgent(agent) } label: {
-            HStack(spacing: 5) {
-                AgentLightView(light: agent.light)
-                Text(agent.title).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: 180)
-            }
-            .font(Theme.mono(11))
-            .padding(.horizontal, 10).frame(height: 24)
-            .background(NeonPillBackground(radius: 12))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func dotColor(_ repo: GitRepoInfo?) -> Color {
-        guard let repo else { return Theme.dim }
-        return repo.changed > 0 ? Theme.amber : Theme.green
     }
 }

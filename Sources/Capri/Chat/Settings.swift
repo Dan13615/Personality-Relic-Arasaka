@@ -54,6 +54,8 @@ struct CapriSettings: Codable {
     var claudeHooks: Bool = true
     /// Les derniers choix du lanceur d'agents (modèle, effort, mode, worktree).
     var agentOptions = AgentOptions()
+    /// L'écran du bandeau : "" = celui où je travaille, sinon le nom d'un écran.
+    var radarScreen: String = ""
 
     // Lecture tolérante : un réglage absent du fichier garde sa valeur par défaut.
     init() {}
@@ -83,6 +85,7 @@ struct CapriSettings: Codable {
         radar = try c.decodeIfPresent(Bool.self, forKey: .radar) ?? d.radar
         claudeHooks = try c.decodeIfPresent(Bool.self, forKey: .claudeHooks) ?? d.claudeHooks
         agentOptions = (try? c.decodeIfPresent(AgentOptions.self, forKey: .agentOptions)) ?? d.agentOptions
+        radarScreen = try c.decodeIfPresent(String.self, forKey: .radarScreen) ?? d.radarScreen
     }
 
     // MARK: Fichiers

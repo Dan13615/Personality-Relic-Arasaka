@@ -44,6 +44,8 @@ final class RadarAlertController {
     var anchor: (CGDirectDisplayID) -> CGPoint? = { _ in nil }
     /// Un rectangle à éviter sur cet écran (la bulle de discussion, si elle y est ouverte).
     var avoid: (CGDirectDisplayID) -> CGRect? = { _ in nil }
+    /// Toutes les alertes sur cet écran (celui du bandeau unique), quel que soit l'écran demandé.
+    var screenOverride: () -> NSScreen? = { nil }
 
     private struct ScreenStack {
         let panel: ChatPanel
@@ -59,8 +61,9 @@ final class RadarAlertController {
     func contains(key: String) -> Bool { all.contains { $0.key == key } }
 
     /// Montre une alerte sur un écran. Une alerte avec une clé déjà présente est ignorée.
-    func push(_ alert: RadarAlert, on screen: NSScreen) {
+    func push(_ alert: RadarAlert, on requested: NSScreen) {
         if let key = alert.key, contains(key: key) { return }
+        let screen = screenOverride() ?? requested
         let id = screen.displayID
         if screens[id] == nil {
             let panel = ChatPanel()
@@ -110,12 +113,14 @@ final class RadarAlertController {
 
     /// Replace les piles (le bandeau a changé de taille, la bulle s'est ouverte, les écrans ont changé).
     func relayout() {
-        let ids = Set(NSScreen.screens.map(\.displayID))
+        var ids = Set(NSScreen.screens.map(\.displayID))
+        // Le bandeau a changé d'écran : ses alertes le suivent.
+        if let target = screenOverride()?.displayID { ids = [target] }
         for (id, entry) in screens where !ids.contains(id) {
             // Écran débranché : ses alertes vont sur l'écran principal.
             entry.panel.orderOut(nil)
             screens[id] = nil
-            if let main = NSScreen.screens.first {
+            if let main = screenOverride() ?? NSScreen.screens.first {
                 for alert in entry.stack.visible + entry.waiting { timers.removeValue(forKey: alert.id)?.cancel(); push(alert, on: main) }
             }
         }
@@ -146,8 +151,13 @@ final class RadarAlertController {
             // La pointe (sous la marge de 8 points du halo) touche le point d'accroche.
             var frame = CGRect(x: point.x - size.width / 2, y: point.y + 8 - size.height, width: size.width, height: size.height)
             if let avoid = self.avoid(id), avoid.intersects(frame) {
-                point.x = avoid.maxX + 4 + size.width / 2
-                frame.origin.x = point.x - size.width / 2
+                // À droite de ce qu'il faut éviter s'il y a la place, sinon à gauche.
+                if avoid.maxX + 4 + size.width <= area.maxX {
+                    frame.origin.x = avoid.maxX + 4
+                } else {
+                    frame.origin.x = avoid.minX - 4 - size.width
+                }
+                point.x = frame.midX
             }
             frame.origin.x = min(max(frame.minX, area.minX), area.maxX - frame.width)
             frame.origin.y = max(frame.minY, area.minY)

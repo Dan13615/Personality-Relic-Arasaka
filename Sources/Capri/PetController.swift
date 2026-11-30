@@ -59,7 +59,8 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     private(set) lazy var radar = RadarStripController(hub: hub, agents: agentManager)
     /// Les agents lancés depuis le radar (et les sessions Claude externes).
     private(set) lazy var agentManager = AgentManager { [unowned self] in self.settings }
-    let agentPanels = AgentPanels()
+    /// Le panneau des discussions, collé au bord droit de l'écran du bandeau.
+    let sidePanel = SidePanelController()
     /// Les alertes qui descendent du bandeau (agenda, réponses, sessions Claude).
     let alerts = RadarAlertController()
     private lazy var sessionAlerts = ClaudeSessionAlerts(hub: hub, alerts: alerts)
@@ -839,7 +840,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             options.newWorktree = request["worktree"] as? Bool ?? false
             let repo = Git.info(for: folder)
             let agent = agentManager.launch(folder: folder, repo: repo, options: options, prompt: prompt)
-            if request["open"] as? Bool == true, let agent { openProgress(agent, on: nil) }
+            if request["open"] as? Bool == true, let agent { openProgress(agent) }
             send(["ok": agent != nil, "id": agent?.id.uuidString ?? ""])
         case "debug-agent":
             guard let id = request["id"] as? String, let agent = agentManager.agent(id: id) else { send(["ok": false]); return }
@@ -869,7 +870,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             send(["ok": true])
         case "debug-agent-remove":
             guard let id = request["id"] as? String, let agent = agentManager.agent(id: id) else { send(["ok": false]); return }
-            if agentPanels.shownAgent === agent { agentPanels.closeProgress() }
+            sidePanel.remove(agent: agent)
             agentManager.remove(agent)
             send(["ok": true])
         case "debug-alert":
@@ -1167,6 +1168,13 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         if wasOpen { toggleChat() }   // la bulle se rouvre au bon endroit (sous le radar, ou sur Capri)
     }
 
+    /// Menu « Écran du bandeau » ("" = celui où je travaille).
+    func setRadarScreen(_ name: String) {
+        settings.radarScreen = name
+        settings.save()
+        radar.preferenceChanged()
+    }
+
     /// Menu « Suivre mes sessions Claude » : installe ou retire les hooks (réglage gardé).
     func toggleClaudeHooks() {
         settings.claudeHooks.toggle()
@@ -1178,20 +1186,38 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
 
     private func setUpRadar() {
         alerts.anchor = { [weak self] id in self?.radar.anchor(for: id) }
+        // Un seul bandeau : toutes les alertes descendent de lui, sur son écran.
+        alerts.screenOverride = { [weak self] in
+            guard let self, self.radarMode, self.radar.isRunning else { return nil }
+            return self.radar.screen
+        }
         alerts.avoid = { [weak self] id in
             guard let self, self.radarMode else { return nil }
-            var frames = self.agentPanels.frames(on: id)
+            var frames: [CGRect] = []
+            if self.sidePanel.screenID == id { frames.append(self.sidePanel.frame) }
             if self.chat.isOpen, self.chatScreenID == id { frames.append(self.chat.frame) }
             guard var union = frames.first else { return nil }
             for frame in frames.dropFirst() { union = union.union(frame) }
             return union
         }
-        // Mode radar : la pastille « Capri » ouvre le panneau des agents (la bulle classique reste sur ⌃⌥C).
-        radar.onCapri = { [weak self] id in self?.toggleAgentsList(on: id) }
-        radar.onLaunch = { [weak self] repo, id in self?.openLauncher(for: repo, on: id) }
-        radar.onOpenAgent = { [weak self] agent, id in self?.openProgress(agent, on: id) }
+        // Mode radar : « CAPRI » déplie le bandeau (sessions, dépôts, nouvel agent) ; la bulle classique reste sur ⌃⌥C.
+        radar.preferredScreenName = { [weak self] in self?.settings.radarScreen ?? "" }
+        radar.onLaunch = { [weak self] repo in self?.openLauncher(for: repo) }
+        radar.onOpenAgent = { [weak self] agent in self?.openProgress(agent) }
         radar.onExternal = { [weak self] session in self?.openExternal(session) }
-        agentPanels.anchor = { [weak self] id in self?.radarChatAnchor(id) }
+        sidePanel.screen = { [weak self] in self?.radar.screen ?? NSScreen.withMouse }
+        sidePanel.actions = SideActions(
+            launch: { [weak self] draft in self?.launch(draft) },
+            send: { [weak self] agent, text in self?.agentManager.send(text, to: agent) },
+            stop: { agent in agent.stop() },
+            openVSCode: { [weak self] agent in self?.openInVSCode(agent.workingDirectory) },
+            terminal: { [weak self] agent in self?.continueInTerminal(agent) },
+            remove: { [weak self] agent in
+                self?.sidePanel.remove(agent: agent)
+                self?.agentManager.remove(agent)
+            },
+            closeTab: { [weak self] tab in self?.sidePanel.close(tab) },
+            hide: { [weak self] in self?.sidePanel.hide() })
         // On cherche le `claude` le plus récent en arrière-plan (chaque `--version` prend un instant).
         let current = settings
         DispatchQueue.global(qos: .utility).async { _ = ClaudeVersions.newest(settings: current) }
@@ -1221,7 +1247,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             notificationQueue.removeAll()
             agentManager.startPolling()
         } else {
-            agentPanels.closeAll()
+            sidePanel.hide()
             agentManager.stopPolling()
             panel.orderFrontRegardless()
             ensureOnScreen(reason: "radar éteint")
@@ -1261,7 +1287,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     /// Le bandeau a bougé : la bulle (si elle est ouverte sous le radar) et les alertes suivent.
     private func radarLayoutChanged() {
         if radarMode, chat.isOpen, let (point, target) = radarChatAnchor(chatScreenID) { chat.place(below: point, on: target) }
-        agentPanels.relayout()
+        sidePanel.relayout()
         alerts.relayout()
     }
 
@@ -1269,62 +1295,35 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     private func radarChatAnchor(_ id: CGDirectDisplayID?) -> (CGPoint, NSScreen)? {
         let target = id.flatMap { id in NSScreen.screens.first { $0.displayID == id } } ?? NSScreen.withMouse
         guard let target else { return nil }
-        let point = radar.anchor(for: target.displayID) ?? CGPoint(x: target.frame.midX, y: target.visibleFrame.maxY - 4)
-        return (point, target)
+        if let point = radar.anchor(for: nil), let stripScreen = radar.screen { return (point, stripScreen) }
+        return (CGPoint(x: target.frame.midX, y: target.visibleFrame.maxY - 4), target)
     }
 
     // MARK: - Agents
 
-    private func toggleAgentsList(on id: CGDirectDisplayID?) {
-        if agentPanels.isListOpen { agentPanels.closeList(); return }
-        // Les dossiers proposés : tous les dépôts, worktrees et sous-modules visibles dans le radar.
-        var folders: [GitRepoInfo] = []
-        for screen in hub.screens {
-            for window in screen.windows {
-                for group in window.groups { for repo in group.all where !folders.contains(where: { $0.path == repo.path }) { folders.append(repo) } }
-            }
-        }
-        let view = AgentsListView(manager: agentManager, folders: folders,
-                                  onOpen: { [weak self] agent in self?.openProgress(agent, on: id) },
-                                  onExternal: { [weak self] session in self?.openExternal(session) },
-                                  onNew: { [weak self] repo in self?.openLauncher(for: repo, on: id) },
-                                  onClose: { [weak self] in self?.agentPanels.closeList() })
-        agentPanels.showList(view, on: id)
-    }
-
-    /// Le lanceur d'agent pour un dossier (clic sur un dépôt, un worktree ou une branche du radar).
-    func openLauncher(for repo: GitRepoInfo, on id: CGDirectDisplayID?) {
+    /// Une nouvelle discussion dans un dossier (clic sur un dépôt, un worktree ou une branche du radar) :
+    /// un onglet « brouillon » dans le panneau de droite, avec le prompt et ses réglages en bas.
+    func openLauncher(for repo: GitRepoInfo) {
         let busy = agentManager.agents.contains { $0.folder == repo.path && ($0.light == .working || $0.light == .waiting) }
         let model = LauncherModel(folder: repo.path, repo: repo, options: settings.agentOptions, models: claudeModels,
                                   busyWarning: busy ? "Un agent de Capri travaille déjà ici : coche « Nouveau worktree » pour l'isoler." : nil)
-        model.onCancel = { [weak self] in self?.agentPanels.closeLauncher() }
-        model.onLaunch = { [weak self] model in
-            guard let self else { return }
-            self.settings.agentOptions = model.options
-            self.settings.save()
-            self.agentPanels.closeLauncher()
-            if let agent = self.agentManager.launch(folder: model.folder, repo: model.repo, options: model.options, prompt: model.prompt) {
-                self.openProgress(agent, on: id)
-            }
-        }
-        agentPanels.showLauncher(model, on: id)
+        sidePanel.openDraft(model)
     }
 
-    /// La vue d'avancée d'un agent, sous le bandeau.
-    func openProgress(_ agent: AgentRunner, on id: CGDirectDisplayID?) {
+    /// Lancement depuis un brouillon du panneau de droite.
+    private func launch(_ draft: LauncherModel) {
+        settings.agentOptions = draft.options
+        settings.save()
+        if let agent = agentManager.launch(folder: draft.folder, repo: draft.repo, options: draft.options, prompt: draft.prompt) {
+            sidePanel.replace(draft: draft, with: agent)
+        }
+    }
+
+    /// La discussion d'un agent, dans le panneau de droite.
+    func openProgress(_ agent: AgentRunner) {
         alerts.dismiss(key: "agent:" + agent.id.uuidString)
         alerts.dismiss(key: "agent-perm:" + agent.id.uuidString)
-        let view = AgentProgressView(agent: agent,
-                                     onSend: { [weak self] text in self?.agentManager.send(text, to: agent) },
-                                     onStop: { agent.stop() },
-                                     onClose: { [weak self] in self?.agentPanels.closeProgress() },
-                                     onOpenVSCode: { [weak self] in self?.openInVSCode(agent.workingDirectory) },
-                                     onTerminal: { [weak self] in self?.continueInTerminal(agent) },
-                                     onRemove: { [weak self] in
-                                         self?.agentPanels.closeProgress()
-                                         self?.agentManager.remove(agent)
-                                     })
-        agentPanels.showProgress(view, for: agent, on: id)
+        sidePanel.open(agent)
     }
 
     private func openExternal(_ session: ExternalSession) {
@@ -1373,7 +1372,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
                                title: (failed ? "Agent arrêté · " : "Agent fini · ") + agent.title,
                                text: place + " — " + ClaudeSessionAlerts.excerpt(last), time: ClaudeSessionAlerts.clock(),
                                actions: [RadarAlert.Action(title: "Ouvrir", isPrimary: true) { [weak self] in
-                                   self?.openProgress(agent, on: self?.agentScreen(agent).displayID)
+                                   self?.openProgress(agent)
                                }, RadarAlert.Action(title: "OK") { agent.isViewed = true; agent.isViewed = false }],
                                autoClose: nil), on: agentScreen(agent))
     }
@@ -1385,7 +1384,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
                                text: pending.text + (pending.detail.isEmpty ? "" : "\n" + ClaudeSessionAlerts.excerpt(pending.detail, limit: 160)),
                                time: ClaudeSessionAlerts.clock(),
                                actions: [RadarAlert.Action(title: "Ouvrir", isPrimary: true) { [weak self] in
-                                   self?.openProgress(agent, on: self?.agentScreen(agent).displayID)
+                                   self?.openProgress(agent)
                                }], autoClose: nil), on: agentScreen(agent))
     }
 

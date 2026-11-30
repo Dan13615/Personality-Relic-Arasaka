@@ -439,13 +439,26 @@ réponses ne déclenchent pas ces hooks.
 Pour tester sans toucher à ton agenda : `{"op":"debug-alert"}` sur la socket `capri.sock` affiche
 un faux rappel, `{"op":"debug-alerts"}` liste les alertes et le dernier hook reçu.
 
+**Un seul encart.** Il n'y a plus qu'UN bandeau, sur l'écran où tu travailles (celui de la fenêtre
+au premier plan, après 1 s de stabilité ; ou l'écran choisi dans le menu « Écran du bandeau »). Replié,
+il dit « CAPRI · session · branche » : la lumière et le nom de la session la plus importante (celle
+qui attend ta permission, sinon celle de la fenêtre VS Code de devant si elle travaille, sinon ton
+dernier agent, sinon la dernière session), et « +N » pour les autres. Sans session : le dépôt de la
+fenêtre VS Code de devant. Survol ou clic : il se déplie DANS le même encart, avec les sessions puis
+les dépôts, worktrees et sous-modules de tous les écrans, et « ＋ Nouvel agent… ».
+
+**Les discussions à droite.** Une discussion avec le code s'ouvre dans un panneau collé au bord droit
+de l'écran du bandeau : un quart de sa largeur (au moins 360 points), toute la hauteur utile. Un
+onglet par discussion ; ⇥ ou Échap le masque (les agents continuent, leur lumière reste dans le
+bandeau). Une nouvelle discussion s'y ouvre aussi : en haut où l'agent va travailler, en bas le
+prompt et ses réglages, comme dans le chat de l'extension VS Code.
+
 **Lancer un agent depuis le radar.** Déplie le bandeau et clique sur un dépôt, un worktree ou
-sa branche : le lanceur s'ouvre sous le bandeau. Écris ce que l'agent doit faire, choisis le
+sa branche : une nouvelle discussion s'ouvre dans le panneau de droite. Écris ce que l'agent doit faire, choisis le
 modèle, l'effort, le mode (Normal = il demande avant de modifier ou de lancer une commande ;
 Modifs auto ; Plan ; Auto) et, si tu veux l'isoler, « Nouveau worktree » (il travaille alors dans
 `.claude/worktrees/` de ce dépôt). ⌘↩ lance, Échap ferme. Tes derniers choix sont gardés. Le petit
-↗ au bout d'une ligne met la fenêtre VS Code devant. La pastille « CAPRI » ouvre le panneau des
-agents (les tiens et les autres sessions Claude, « ＋ Nouvel agent… »).
+↗ au bout d'une ligne met la fenêtre VS Code devant. « CAPRI » déplie le bandeau.
 
 Un agent, c'est un vrai `claude` lancé par Capri dans ce dossier, avec TES réglages et les
 CLAUDE.md du projet, plus un court contexte (dépôt, branche, worktree, fichiers modifiés). Sa
@@ -558,8 +571,8 @@ Capri/
     │   ├── SessionAlerts.swift   # événement de hook → alerte « Claude a fini »
     │   ├── AgentRunner.swift     # un agent : claude en stream-json, journal, autorisations, interdits
     │   ├── AgentManager.swift    # tous les agents + sessions externes (claude agents --json)
-    │   ├── AgentViews.swift      # lanceur, vue d'avancée, panneau Agents, lumières
-    │   ├── AgentPanels.swift     # leurs fenêtres, accrochées sous le bandeau
+    │   ├── AgentViews.swift      # vue d'avancée d'un agent, lumières
+    │   ├── AgentPanels.swift     # le panneau de droite : onglets, nouvelle discussion
     │   └── HubSelfTest.swift     # --hub-selftest
     └── Resources/
         ├── Sprites/

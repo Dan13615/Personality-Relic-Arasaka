@@ -108,6 +108,23 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         radar.state = controller.settings.radar ? .on : .off
         radar.toolTip = "Bandeau en haut de chaque écran : fenêtres VS Code, dépôts, branches et worktrees"
         menu.addItem(radar)
+        if controller.settings.radar {
+            let screenItem = NSMenuItem(title: "Écran du bandeau", action: nil, keyEquivalent: "")
+            let screenMenu = NSMenu()
+            let auto = item("Celui où je travaille", #selector(chooseRadarScreen(_:)))
+            auto.representedObject = ""
+            auto.state = controller.settings.radarScreen.isEmpty ? .on : .off
+            screenMenu.addItem(auto)
+            screenMenu.addItem(.separator())
+            for screen in NSScreen.screens {
+                let entry = item(screen.localizedName, #selector(chooseRadarScreen(_:)))
+                entry.representedObject = screen.localizedName
+                entry.state = controller.settings.radarScreen == screen.localizedName ? .on : .off
+                screenMenu.addItem(entry)
+            }
+            screenItem.submenu = screenMenu
+            menu.addItem(screenItem)
+        }
         let hooks = item("Suivre mes sessions Claude", #selector(toggleClaudeHooks))
         hooks.state = controller.settings.claudeHooks ? .on : .off
         hooks.toolTip = "Alerte quand une session Claude Code (VS Code, terminal…) a fini ou attend ta permission"
@@ -292,6 +309,9 @@ final class CapriMenu: NSObject, NSMenuDelegate {
     @objc private func toggleCalm() { controller.toggleCalm() }
     @objc private func toggleRadar() { controller.toggleRadar() }
     @objc private func toggleClaudeHooks() { controller.toggleClaudeHooks() }
+    @objc private func chooseRadarScreen(_ sender: NSMenuItem) {
+        if let name = sender.representedObject as? String { controller.setRadarScreen(name) }
+    }
 
     /// « Modèle Claude » et « Effort » : la liste vient de ton programme `claude`, rien n'est écrit en dur.
     private func addClaudeItems(to menu: NSMenu) {

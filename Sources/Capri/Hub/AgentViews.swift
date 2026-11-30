@@ -41,6 +41,7 @@ struct AgentLightView: View {
 /// L'état du lanceur (un dossier, un prompt, les options).
 @MainActor
 final class LauncherModel: ObservableObject {
+    let id = UUID()
     let folder: String
     let repo: GitRepoInfo?
     @Published var prompt = ""
@@ -83,105 +84,6 @@ final class LauncherModel: ObservableObject {
     }
 }
 
-struct LauncherView: View {
-    @ObservedObject var model: LauncherModel
-    /// Rendu PNG (--hub-selftest --render) : ImageRenderer ne dessine pas les champs AppKit.
-    var rendering = false
-    @FocusState private var focused: Bool
-    static let size = CGSize(width: 460, height: 300)
-
-    private static let effortNames = ["low": "Bas", "medium": "Moyen", "high": "Élevé", "xhigh": "Très élevé", "max": "Max"]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text("CAPRI://agent").font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
-                Spacer()
-                Button { model.onCancel() } label: { Text("✕").font(Theme.mono(11)).foregroundStyle(Theme.dim) }
-                    .buttonStyle(.plain).keyboardShortcut(.cancelAction)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.header).font(Theme.mono(13, .bold)).foregroundStyle(Theme.text)
-                Text(model.subheader).font(Theme.mono(10)).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.middle)
-            }
-            ZStack(alignment: .topLeading) {
-                if model.prompt.isEmpty {
-                    Text("Que doit faire l'agent ici ?  (⌘↩ pour lancer)")
-                        .font(Theme.mono(12)).foregroundStyle(Theme.dim).padding(.top, 1).padding(.leading, 5)
-                }
-                if rendering {
-                    Text(model.prompt).font(Theme.mono(12)).foregroundStyle(Theme.text).padding(.leading, 5)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                } else {
-                    TextEditor(text: $model.prompt)
-                        .font(Theme.mono(12))
-                        .foregroundStyle(Theme.text)
-                        .scrollContentBackground(.hidden)
-                        .focused($focused)
-                }
-            }
-            .frame(height: 110)
-            .padding(6)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.35)))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.magenta.opacity(0.35)))
-
-            HStack(spacing: 8) {
-                picker("Modèle", value: model.options.model.isEmpty ? "Par défaut" : (model.models.first { $0.value == model.options.model }?.displayName ?? model.options.model)) {
-                    Button("Par défaut") { model.options.model = "" }
-                    ForEach(model.models, id: \.value) { info in Button(info.displayName) { model.options.model = info.value } }
-                }
-                if !model.efforts.isEmpty {
-                    picker("Effort", value: model.options.effort.isEmpty ? "Par défaut" : (Self.effortNames[model.options.effort] ?? model.options.effort)) {
-                        Button("Par défaut") { model.options.effort = "" }
-                        ForEach(model.efforts, id: \.self) { effort in Button(Self.effortNames[effort] ?? effort) { model.options.effort = effort } }
-                    }
-                }
-                picker("Mode", value: AgentOptions.modes.first { $0.value == model.options.mode }?.label ?? model.options.mode) {
-                    ForEach(AgentOptions.modes, id: \.value) { mode in Button(mode.label) { model.options.mode = mode.value } }
-                }
-            }
-            HStack {
-                Toggle(isOn: $model.options.newWorktree) {
-                    Text("Nouveau worktree").font(Theme.mono(11)).foregroundStyle(Theme.text)
-                }
-                .toggleStyle(.checkbox)
-                .help("Travailler dans un worktree isolé (.claude/worktrees/) au lieu de ce dossier")
-                Spacer()
-                Button { launch() } label: {
-                    Text("Lancer ⌘↩").font(Theme.mono(11, .bold)).foregroundStyle(Theme.background)
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(Capsule().fill(model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Theme.dim : Theme.magenta))
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.return, modifiers: .command)
-            }
-            if let warning = model.busyWarning {
-                Text("⚠ " + warning).font(Theme.mono(10.5)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(14)
-        .frame(width: Self.size.width, alignment: .leading)
-        .onAppear { focused = true }
-    }
-
-    private func launch() {
-        guard !model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        model.onLaunch(model)
-    }
-
-    private func picker<Content: View>(_ label: String, value: String, @ViewBuilder content: () -> Content) -> some View {
-        Menu {
-            content()
-        } label: {
-            Text("\(label) : \(value)").font(Theme.mono(10.5)).foregroundStyle(Theme.text)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .padding(.horizontal, 8).padding(.vertical, 3)
-        .background(Capsule().stroke(Theme.magenta.opacity(0.5)))
-    }
-}
-
 // MARK: - La vue d'avancée
 
 /// Ce que fait l'agent, comme dans l'extension VS Code : texte, outils, diff, tâches, cartes d'autorisation.
@@ -206,7 +108,7 @@ struct AgentProgressView: View {
             Rectangle().fill(Theme.magenta.opacity(0.35)).frame(height: 1)
             bottomBar
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var header: some View {
@@ -434,79 +336,5 @@ struct PermissionCard: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).stroke(AgentLightView.color(.waiting).opacity(entry.answer == nil ? 0.8 : 0.25)))
-    }
-}
-
-// MARK: - Le panneau « Agents »
-
-struct AgentsListView: View {
-    @ObservedObject var manager: AgentManager
-    /// Les dossiers proposés pour « Nouvel agent… » (dépôts, worktrees, sous-modules du radar).
-    let folders: [GitRepoInfo]
-    var onOpen: (AgentRunner) -> Void
-    var onExternal: (ExternalSession) -> Void
-    var onNew: (GitRepoInfo) -> Void
-    var onClose: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("CAPRI://agents").font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
-                Spacer()
-                Button(action: onClose) { Text("✕").font(Theme.mono(11)).foregroundStyle(Theme.dim) }.buttonStyle(.plain)
-            }
-            if manager.agents.isEmpty && manager.externals.isEmpty {
-                Text("Aucun agent. Clique sur un dépôt ou une branche dans le radar, ou :")
-                    .font(Theme.mono(11)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(sortedAgents) { agent in
-                Button { onOpen(agent) } label: {
-                    HStack(spacing: 7) {
-                        AgentLightView(light: agent.light)
-                        Text(agent.title).foregroundStyle(Theme.text).lineLimit(1)
-                        Spacer(minLength: 8)
-                        Text(agent.repo?.name ?? (agent.folder as NSString).lastPathComponent).foregroundStyle(Theme.dim)
-                    }
-                    .font(Theme.mono(11.5)).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            if !manager.externals.isEmpty {
-                Text("AUTRES SESSIONS").font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.dim).padding(.top, 4)
-                ForEach(manager.externals) { session in
-                    Button { onExternal(session) } label: {
-                        HStack(spacing: 7) {
-                            AgentLightView(light: session.light ?? .idle)
-                            Text(session.name).foregroundStyle(Theme.text).lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text((session.cwd as NSString).lastPathComponent).foregroundStyle(Theme.dim)
-                        }
-                        .font(Theme.mono(11)).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("\(session.kind) · \(session.cwd)")
-                }
-            }
-            Menu {
-                ForEach(folders) { repo in
-                    Button("\(repo.name) · \(repo.branchLabel)") { onNew(repo) }
-                }
-            } label: {
-                Text("＋ Nouvel agent…").font(Theme.mono(11, .bold)).foregroundStyle(Theme.green)
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .disabled(folders.isEmpty)
-        }
-        .padding(14)
-        .frame(width: 380, alignment: .leading)
-    }
-
-    /// Ceux qui travaillent d'abord, puis ceux qui attendent, puis les autres.
-    private var sortedAgents: [AgentRunner] {
-        let rank: (AgentLight) -> Int = { light in
-            switch light { case .waiting: return 0; case .working: return 1; case .finished: return 2; case .error: return 3; case .idle: return 4 }
-        }
-        return manager.agents.sorted { rank($0.light) < rank($1.light) }
     }
 }

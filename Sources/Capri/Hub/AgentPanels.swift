@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Une vue posée dans une bulle néon dont la pointe remonte vers le bandeau du radar.
@@ -13,108 +14,344 @@ struct AnchoredBubble<Content: View>: View {
     }
 }
 
-/// Les fenêtres des agents, accrochées sous le bandeau : le lanceur, la liste « Agents » et la vue
-/// d'avancée. Ce sont des ChatPanel : elles ne volent pas le focus en apparaissant, mais peuvent
-/// recevoir le clavier quand tu tapes dedans (prompt, réponse à l'agent).
-@MainActor
-final class AgentPanels {
-    /// Où accrocher une bulle sur un écran (`nil` = l'écran de la souris).
-    var anchor: (CGDirectDisplayID?) -> (CGPoint, NSScreen)? = { _ in nil }
+// MARK: - Le panneau de droite
 
-    private final class Slot {
-        let panel = ChatPanel()
-        let layout = BubbleLayout()
-        var screenID: CGDirectDisplayID?
-        var size = CGSize.zero
+/// Un onglet du panneau : une discussion (agent) ou un brouillon (nouvelle discussion pas encore lancée).
+enum SideTab: Identifiable {
+    case agent(AgentRunner)
+    case draft(LauncherModel)
+
+    var id: String {
+        switch self {
+        case .agent(let agent): return "agent-" + agent.id.uuidString
+        case .draft(let model): return "draft-" + model.id.uuidString
+        }
     }
-    private let launcher = Slot()
-    private let list = Slot()
-    private let progress = Slot()
-    /// L'agent affiché dans la vue d'avancée.
-    private(set) weak var shownAgent: AgentRunner?
+}
+
+/// Ce que le panneau de droite affiche : ses onglets et celui qui est choisi.
+@MainActor
+final class SidePanelModel: ObservableObject {
+    @Published var tabs: [SideTab] = []
+    @Published var selected: String?
+
+    var current: SideTab? { tabs.first { $0.id == selected } ?? tabs.first }
+}
+
+/// Les actions du panneau, fournies par le contrôleur (lancer, relancer, arrêter…).
+struct SideActions {
+    var launch: (LauncherModel) -> Void = { _ in }
+    var send: (AgentRunner, String) -> Void = { _, _ in }
+    var stop: (AgentRunner) -> Void = { _ in }
+    var openVSCode: (AgentRunner) -> Void = { _ in }
+    var terminal: (AgentRunner) -> Void = { _ in }
+    var remove: (AgentRunner) -> Void = { _ in }
+    var closeTab: (SideTab) -> Void = { _ in }
+    var hide: () -> Void = {}
+}
+
+/// Les discussions avec le code, dans un panneau collé au bord DROIT de l'écran du bandeau :
+/// un quart de sa largeur (au moins 360 points), toute sa hauteur utile (de sous la barre des
+/// menus jusqu'au-dessus du Dock). Il flotte sur tous les Spaces, ne vole pas le focus en
+/// apparaissant, mais prend le clavier quand tu cliques dedans pour taper.
+/// On ne touche jamais à tes fenêtres VS Code : le panneau passe simplement par-dessus.
+@MainActor
+final class SidePanelController {
+    let model = SidePanelModel()
+    var actions = SideActions()
+    /// L'écran où se coller (celui du bandeau).
+    var screen: () -> NSScreen? = { NSScreen.main }
+    private let panel = ChatPanel()
+    private var subscription: AnyCancellable?
 
     init() {
-        launcher.panel.onCancel = { [weak self] in self?.closeLauncher() }
-        list.panel.onCancel = { [weak self] in self?.closeList() }
-        progress.panel.onCancel = { [weak self] in self?.closeProgress() }
+        panel.onCancel = { [weak self] in self?.hide() }
+        // L'onglet choisi change : on note quel agent est « vu » (pas d'alerte, lumière verte → grise).
+        subscription = model.$selected.combineLatest(model.$tabs).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateViewed() } }
     }
 
-    var isLauncherOpen: Bool { launcher.panel.isVisible }
-    var isListOpen: Bool { list.panel.isVisible }
-    var isProgressOpen: Bool { progress.panel.isVisible }
+    var isVisible: Bool { panel.isVisible }
+    var frame: CGRect { panel.frame }
+    var screenID: CGDirectDisplayID? { isVisible ? screen()?.displayID : nil }
 
-    // MARK: Ouvrir / fermer
-
-    func showLauncher(_ model: LauncherModel, on screenID: CGDirectDisplayID?) {
-        closeList()
-        present(launcher, content: LauncherView(model: model), screenID: screenID, key: true)
+    /// Le cadre du panneau pour une zone d'écran utile (`visibleFrame`).
+    static func frame(for visible: CGRect) -> CGRect {
+        let width = min(visible.width, max(360, (visible.width / 4).rounded(.down)))
+        return CGRect(x: visible.maxX - width, y: visible.minY, width: width, height: visible.height)
     }
 
-    func closeLauncher() { launcher.panel.orderOut(nil) }
+    // MARK: Onglets
 
-    func showList<V: View>(_ view: V, on screenID: CGDirectDisplayID?) {
-        present(list, content: view, screenID: screenID, key: false)
+    func openDraft(_ draft: LauncherModel) {
+        // Un brouillon déjà ouvert pour ce dossier : on le reprend.
+        if case .draft(let existing)? = model.tabs.first(where: { if case .draft(let d) = $0 { return d.folder == draft.folder }; return false }) {
+            model.selected = SideTab.draft(existing).id
+        } else {
+            model.tabs.append(.draft(draft))
+            model.selected = SideTab.draft(draft).id
+        }
+        show(key: true)
     }
 
-    func closeList() { list.panel.orderOut(nil) }
-
-    func showProgress<V: View>(_ view: V, for agent: AgentRunner, on screenID: CGDirectDisplayID?) {
-        shownAgent?.isViewed = false
-        shownAgent = agent
-        agent.isViewed = true
-        closeList()
-        present(progress, content: view, screenID: screenID, key: true, fixed: AgentProgressView.size)
+    func open(_ agent: AgentRunner, focus: Bool = true) {
+        if !model.tabs.contains(where: { $0.id == SideTab.agent(agent).id }) { model.tabs.append(.agent(agent)) }
+        model.selected = SideTab.agent(agent).id
+        show(key: focus)
     }
 
-    func closeProgress() {
-        progress.panel.orderOut(nil)
-        shownAgent?.isViewed = false
-        shownAgent = nil
+    /// Le brouillon devient une vraie discussion, au même endroit dans les onglets.
+    func replace(draft: LauncherModel, with agent: AgentRunner) {
+        if let index = model.tabs.firstIndex(where: { $0.id == SideTab.draft(draft).id }) {
+            model.tabs[index] = .agent(agent)
+        } else {
+            model.tabs.append(.agent(agent))
+        }
+        model.selected = SideTab.agent(agent).id
+        show(key: true)
     }
 
-    func closeAll() {
-        closeLauncher()
-        closeList()
-        closeProgress()
+    func close(_ tab: SideTab) {
+        model.tabs.removeAll { $0.id == tab.id }
+        if model.selected == tab.id { model.selected = model.tabs.last?.id }
+        if model.tabs.isEmpty { hide() }
     }
 
-    /// Le bandeau a bougé : les bulles ouvertes suivent.
+    func remove(agent: AgentRunner) { close(.agent(agent)) }
+
+    func isShowing(_ agent: AgentRunner) -> Bool {
+        isVisible && model.current?.id == SideTab.agent(agent).id
+    }
+
+    // MARK: Fenêtre
+
+    func show(key: Bool) {
+        if panel.contentView == nil {
+            panel.contentView = NSHostingView(rootView: SidePanelView(model: model, actions: { [weak self] in self?.actions ?? SideActions() }))
+        }
+        place()
+        if key { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
+        updateViewed()
+    }
+
+    /// ✕ ou Échap : on cache. Les agents continuent, leur lumière reste dans le bandeau.
+    func hide() {
+        panel.orderOut(nil)
+        updateViewed()
+    }
+
+    /// Écrans modifiés, réveil, bandeau sur un autre écran : on se recolle à droite.
     func relayout() {
-        for slot in [launcher, list, progress] where slot.panel.isVisible { place(slot) }
+        if panel.isVisible { place() }
     }
 
-    /// Les cadres ouverts sur un écran (les alertes se décalent pour ne pas les couvrir).
-    func frames(on screenID: CGDirectDisplayID) -> [CGRect] {
-        [launcher, list, progress].filter { $0.panel.isVisible && $0.screenID == screenID }.map { $0.panel.frame }
+    private func place() {
+        guard let screen = screen() ?? NSScreen.screens.first else { return }
+        let frame = Self.frame(for: screen.visibleFrame)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
-    // MARK: Placement
-
-    private func present<V: View>(_ slot: Slot, content: V, screenID: CGDirectDisplayID?, key: Bool, fixed: CGSize? = nil) {
-        // On mesure le contenu, puis la bulle l'entoure (marges + pointe vers le haut).
-        let host = NSHostingView(rootView: AnchoredBubble(layout: slot.layout, content: content))
-        slot.panel.contentView = host
-        if let fixed {
-            slot.size = fixed
-        } else {
-            let measure = NSHostingView(rootView: content)
-            slot.size = measure.fittingSize
-        }
-        slot.screenID = screenID
-        place(slot)
-        if key {
-            // La fenêtre devient « clé » : le clavier y va (prompt, réponse). Elle ne s'active pas pour autant.
-            slot.panel.makeKeyAndOrderFront(nil)
-        } else {
-            slot.panel.orderFrontRegardless()
+    private func updateViewed() {
+        for tab in model.tabs {
+            if case .agent(let agent) = tab { agent.isViewed = isShowing(agent) }
         }
     }
+}
 
-    private func place(_ slot: Slot) {
-        guard let (point, screen) = anchor(slot.screenID) else { return }
-        slot.screenID = screen.displayID
-        let (frame, tail) = BubblePlacement.frame(content: slot.size, below: point, on: screen)
-        if slot.layout.tail != tail { slot.layout.tail = tail }
-        slot.panel.setFrame(frame, display: true)
+// MARK: - SwiftUI
+
+struct SidePanelView: View {
+    @ObservedObject var model: SidePanelModel
+    let actions: () -> SideActions
+    /// Rendu PNG : pas de ScrollView ni de champs AppKit (ImageRenderer ne les dessine pas).
+    var rendering = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            tabBar
+            Rectangle().fill(Theme.magenta.opacity(0.35)).frame(height: 1)
+            Group {
+                switch model.current {
+                case .agent(let agent)?:
+                    AgentProgressView(agent: agent,
+                                      onSend: { actions().send(agent, $0) },
+                                      onStop: { actions().stop(agent) },
+                                      onClose: { actions().hide() },
+                                      onOpenVSCode: { actions().openVSCode(agent) },
+                                      onTerminal: { actions().terminal(agent) },
+                                      onRemove: { actions().remove(agent) }, rendering: rendering)
+                        .id(agent.id)
+                case .draft(let draft)?:
+                    ComposerView(model: draft, onLaunch: { actions().launch($0) }, onClose: { actions().closeTab(.draft(draft)) },
+                                 rendering: rendering)
+                        .id(draft.id)
+                case nil:
+                    Text("Aucune discussion.").font(Theme.mono(12)).foregroundStyle(Theme.dim)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(NeonPillBackground(radius: 14))
+        .padding(8)
+    }
+
+    /// Les onglets : une lumière et un titre par discussion ; ✕ ferme l'onglet (l'agent continue).
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            if rendering {
+                HStack(spacing: 4) { ForEach(model.tabs) { tab in tabButton(tab) } }
+                Spacer(minLength: 0)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(model.tabs) { tab in tabButton(tab) }
+                    }
+                }
+            }
+            Button { actions().hide() } label: { Text("⇥").font(Theme.mono(12, .bold)).foregroundStyle(Theme.dim) }
+                .buttonStyle(.plain)
+                .help("Masquer le panneau (Échap). Les agents continuent.")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+    }
+
+    private func tabButton(_ tab: SideTab) -> some View {
+        let selected = model.current?.id == tab.id
+        return HStack(spacing: 5) {
+            Button { model.selected = tab.id } label: {
+                HStack(spacing: 5) {
+                    switch tab {
+                    case .agent(let agent): TabLabel(agent: agent)
+                    case .draft(let draft):
+                        Text("＋").foregroundStyle(Theme.green)
+                        Text(draft.repo?.name ?? (draft.folder as NSString).lastPathComponent).foregroundStyle(Theme.text)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button { actions().closeTab(tab) } label: { Text("✕").foregroundStyle(Theme.dim) }
+                .buttonStyle(.plain)
+        }
+        .font(Theme.mono(10.5))
+        .lineLimit(1)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(Capsule().fill(selected ? Theme.magenta.opacity(0.25) : Color.clear))
+        .overlay(Capsule().stroke(Theme.magenta.opacity(selected ? 0.8 : 0.3)))
+    }
+}
+
+/// Le titre d'un onglet d'agent (observé : la lumière et le titre changent en direct).
+private struct TabLabel: View {
+    @ObservedObject var agent: AgentRunner
+    var body: some View {
+        AgentLightView(light: agent.light, size: 6)
+        Text(agent.title).foregroundStyle(Theme.text).frame(maxWidth: 140)
+    }
+}
+
+/// Une nouvelle discussion, comme dans le chat de l'extension VS Code : en haut où l'agent va
+/// travailler, en bas la zone de prompt avec ses réglages (modèle, effort, mode, worktree).
+struct ComposerView: View {
+    @ObservedObject var model: LauncherModel
+    var onLaunch: (LauncherModel) -> Void
+    var onClose: () -> Void
+    var rendering = false
+    @FocusState private var focused: Bool
+
+    private static let effortNames = ["low": "Bas", "medium": "Moyen", "high": "Élevé", "xhigh": "Très élevé", "max": "Max"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("CAPRI://nouvelle-discussion").font(Theme.mono(10.5, .bold)).foregroundStyle(Theme.magenta)
+                Text(model.header).font(Theme.mono(13, .bold)).foregroundStyle(Theme.text)
+                Text(model.subheader).font(Theme.mono(10)).foregroundStyle(Theme.dim).lineLimit(2).truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+            Text("L'agent travaillera dans ce dossier, avec tes réglages Claude Code et les CLAUDE.md du projet.")
+                .font(Theme.mono(10.5)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            if let warning = model.busyWarning {
+                Text("⚠ " + warning).font(Theme.mono(10.5)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topLeading) {
+                    if model.prompt.isEmpty {
+                        Text("Que doit faire l'agent ici ?  (⌘↩ pour lancer)")
+                            .font(Theme.mono(12)).foregroundStyle(Theme.dim).padding(.top, 1).padding(.leading, 5)
+                    }
+                    if rendering {
+                        Text(model.prompt).font(Theme.mono(12)).foregroundStyle(Theme.text).padding(.leading, 5)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    } else {
+                        TextEditor(text: $model.prompt)
+                            .font(Theme.mono(12)).foregroundStyle(Theme.text)
+                            .scrollContentBackground(.hidden)
+                            .focused($focused)
+                    }
+                }
+                .frame(minHeight: 90, maxHeight: 160)
+                // Les réglages, sous la zone de texte, comme dans l'extension.
+                HStack(spacing: 6) {
+                    selector(model.options.model.isEmpty ? "Par défaut" : (model.models.first { $0.value == model.options.model }?.displayName ?? model.options.model)) {
+                        Button("Par défaut") { model.options.model = "" }
+                        ForEach(model.models, id: \.value) { info in Button(info.displayName) { model.options.model = info.value } }
+                    }
+                    if !model.efforts.isEmpty {
+                        selector(model.options.effort.isEmpty ? "Effort" : (Self.effortNames[model.options.effort] ?? model.options.effort)) {
+                            Button("Par défaut") { model.options.effort = "" }
+                            ForEach(model.efforts, id: \.self) { effort in Button(Self.effortNames[effort] ?? effort) { model.options.effort = effort } }
+                        }
+                    }
+                    selector(AgentOptions.modes.first { $0.value == model.options.mode }?.label ?? model.options.mode) {
+                        ForEach(AgentOptions.modes, id: \.value) { mode in Button(mode.label) { model.options.mode = mode.value } }
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 8) {
+                    Button { model.options.newWorktree.toggle() } label: {
+                        HStack(spacing: 4) {
+                            Text(model.options.newWorktree ? "☑" : "☐").foregroundStyle(model.options.newWorktree ? Theme.green : Theme.dim)
+                            Text("Nouveau worktree").foregroundStyle(Theme.text)
+                        }
+                        .font(Theme.mono(10.5))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Travailler dans un worktree isolé (.claude/worktrees/) au lieu de ce dossier")
+                    Spacer()
+                    Button { launch() } label: {
+                        Text("Lancer ⌘↩").font(Theme.mono(11, .bold)).foregroundStyle(Theme.background)
+                            .padding(.horizontal, 12).padding(.vertical, 5)
+                            .background(Capsule().fill(model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Theme.dim : Theme.magenta))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.return, modifiers: .command)
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.35)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.magenta.opacity(0.4)))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear { focused = true }
+    }
+
+    private func launch() {
+        guard !model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        onLaunch(model)
+    }
+
+    /// Un petit sélecteur (menu) ; au rendu PNG, un simple libellé (les menus macOS ne s'y dessinent pas).
+    @ViewBuilder private func selector<Content: View>(_ value: String, @ViewBuilder content: () -> Content) -> some View {
+        let label = Text(value + " ▾").font(Theme.mono(10.5)).foregroundStyle(Theme.text)
+        Group {
+            if rendering { label } else {
+                Menu { content() } label: { label }.menuStyle(.borderlessButton).fixedSize()
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(Capsule().stroke(Theme.magenta.opacity(0.5)))
     }
 }

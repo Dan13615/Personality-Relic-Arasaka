@@ -10,6 +10,7 @@ struct ExternalSession: Identifiable, Equatable {
     var kind: String
     var name: String
     var status: String          // busy, idle, waiting…
+    var startedAt = Date.distantPast
     /// Vrai quand un hook Stop est arrivé et que tu ne l'as pas encore regardée.
     var finishedUnseen = false
     var id: String { sessionID }
@@ -69,6 +70,12 @@ final class AgentManager: ObservableObject {
         agent.terminate()
         subscriptions[agent.id] = nil
         agents.removeAll { $0.id == agent.id }
+    }
+
+    /// Pour les rendus PNG du self-test : un agent déjà rempli, sans programme derrière.
+    func adoptForPreview(_ agent: AgentRunner) {
+        subscriptions[agent.id] = agent.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        agents.insert(agent, at: 0)
     }
 
     func agent(id: String) -> AgentRunner? { agents.first { $0.id.uuidString == id } }
@@ -149,6 +156,7 @@ final class AgentManager: ObservableObject {
                                            kind: item["kind"] as? String ?? "", name: item["name"] as? String ?? "session",
                                            status: item["status"] as? String ?? "idle")
             external.finishedUnseen = previous?.finishedUnseen ?? false
+            if let ms = item["startedAt"] as? Double { external.startedAt = Date(timeIntervalSince1970: ms / 1000) }
             if external.status == "busy" || external.status == "waiting" { external.finishedUnseen = false }
             result.append(external)
         }

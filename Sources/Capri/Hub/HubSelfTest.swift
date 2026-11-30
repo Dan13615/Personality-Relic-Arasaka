@@ -125,6 +125,30 @@ enum HubSelfTest {
         check("flux : tâche créée puis cochée", runner.tasks == [AgentTask(id: "1", subject: "Lire le code", status: "completed")])
         check("flux : résultat et lumière verte", runner.entries.last?.kind == .result && runner.light == .finished)
 
+        // Bandeau unique : quelle session montrer, quel écran, quelle taille pour le panneau de droite.
+        func session(_ id: String, _ light: AgentLight, minutesAgo: Double, capri: Bool = true, front: Bool = false) -> RadarSession {
+            RadarSession(id: id, light: light, title: id, branch: nil, folder: "/x", startedAt: Date().addingTimeInterval(-minutesAgo * 60),
+                         isCapri: capri, isFrontWindow: front)
+        }
+        let pool = [session("vieux", .working, minutesAgo: 30), session("devant", .working, minutesAgo: 20, capri: false, front: true),
+                    session("récent", .working, minutesAgo: 1), session("attend", .waiting, minutesAgo: 50, capri: false)]
+        check("session : celle qui attend ta permission d'abord", RadarSummary.pick(pool).session?.id == "attend")
+        check("session : +N = les autres actives", RadarSummary.pick(pool).others == 3)
+        check("session : puis la fenêtre de devant si elle travaille", RadarSummary.pick(Array(pool.prefix(3))).session?.id == "devant")
+        check("session : puis le dernier agent de Capri", RadarSummary.pick([pool[0], pool[2]]).session?.id == "récent")
+        check("session : sinon la dernière", RadarSummary.pick([session("a", .idle, minutesAgo: 9), session("b", .idle, minutesAgo: 2, capri: false)]).session?.id == "b")
+        check("session : aucune → rien", RadarSummary.pick([]).session == nil)
+        let mac = SidePanelController.frame(for: CGRect(x: 0, y: 0, width: 1800, height: 1130))
+        check("panneau droit MacBook : 450 × 1130 collé à droite", mac == CGRect(x: 1350, y: 0, width: 450, height: 1130))
+        let m27 = SidePanelController.frame(for: CGRect(x: -372, y: 1169, width: 2560, height: 1440))
+        check("panneau droit M27 : 640 × 1440 collé à droite", m27 == CGRect(x: 1548, y: 1169, width: 640, height: 1440))
+        check("panneau droit : au moins 360 de large", SidePanelController.frame(for: CGRect(x: 0, y: 0, width: 1200, height: 800)).width == 360)
+        let screens = NSScreen.screens
+        check("écran du bandeau : celui choisi par son nom", RadarStripController.chooseScreen(preferred: screens.last!.localizedName, frontmost: screens.first, screens: screens) === screens.last!)
+        check("écran du bandeau : sinon celui où je travaille", RadarStripController.chooseScreen(preferred: "", frontmost: screens.last, screens: screens) === screens.last!)
+        check("écran du bandeau : nom inconnu → celui où je travaille, sinon le principal",
+              RadarStripController.chooseScreen(preferred: "Écran débranché", frontmost: nil, screens: screens) === screens.first!)
+
         print("\n── Verrous IDE (~/.claude/ide, sans le jeton)")
         let locks = IDELock.readAll()
         if locks.isEmpty { print("  (aucun : VS Code fermé, ou extension Claude Code absente)") }
@@ -236,13 +260,7 @@ enum HubSelfTest {
             print("  → \(directory)/\(name)")
         }
         print("\n── Rendu du bandeau")
-        save("radar-replie.png")
-        state.expanded = true
-        save("radar-deplie.png")
-        hub.preview(screens: [], trusted: false)
-        save("radar-autorisation.png")
-        state.isPrimary = false
-        save("radar-ecran-sans-vscode.png")
+        save("radar-replie-sans-session.png")
 
         // La pile d'alertes, telle qu'elle descend du bandeau.
         let stack = RadarAlertStack()
@@ -274,8 +292,6 @@ enum HubSelfTest {
                                               ClaudeModelInfo(value: "haiku", displayName: "Haiku", description: "", efforts: [])],
                                      busyWarning: "Un agent de Capri travaille déjà ici : coche « Nouveau worktree » pour l'isoler.")
         launcher.prompt = "Ajoute un bouton « Copier le chemin » dans la ligne d'un dépôt du radar, puis lance les tests."
-        png(AnchoredBubble(layout: { let l = BubbleLayout(); l.tail = BubbleTail(edge: .top, position: 230); return l }(),
-                           content: LauncherView(model: launcher, rendering: true)), "agent-lanceur.png")
         let demo = AgentRunner(folder: project + "/Capri", repo: capriRepo, options: AgentOptions(model: "sonnet"), title: "Bouton copier le chemin")
         let file = project + "/Capri/Sources/Capri/Hub/RadarStrip.swift"
         for event: [String: Any] in [
@@ -295,9 +311,32 @@ enum HubSelfTest {
                 ["type": "tool_use", "id": "h", "name": "Bash", "input": ["command": "swift build -c release", "description": "Compiler"]]]]],
             ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "f", "content": "ok"]]]],
         ] { demo.apply(event) }
-        png(AnchoredBubble(layout: { let l = BubbleLayout(); l.tail = BubbleTail(edge: .top, position: 280); return l }(),
-                           content: AgentProgressView(agent: demo, onSend: { _ in }, onStop: {}, onClose: {}, onOpenVSCode: {},
-                                                      onTerminal: {}, onRemove: {}, rendering: true)), "agent-avancee.png")
+        // Le bandeau avec une session qui travaille (+1 autre), puis déplié.
+        agents.adoptForPreview(demo)
+        let other = AgentRunner(folder: project + "/2026-equipe-04-wt/talent-engine", repo: snapshot.repo(at: project + "/2026-equipe-04-wt/talent-engine"),
+                                options: AgentOptions(), title: "Tests du moteur de talents")
+        other.apply(["type": "result", "subtype": "success", "result": "ok", "duration_ms": 1000.0])
+        agents.adoptForPreview(other)
+        save("radar-replie-avec-session.png")
+        state.expanded = true
+        save("radar-deplie.png")
+        state.expanded = false
+        hub.preview(screens: [], trusted: false)
+        save("radar-autorisation.png")
+
+        // Le panneau de droite (1/4 de la largeur, toute la hauteur) sur les deux écrans.
+        let side = SidePanelModel()
+        side.tabs = [.agent(demo), .agent(other), .draft(launcher)]
+        side.selected = SideTab.agent(demo).id
+        for (name, visible) in [("macbook", CGRect(x: 0, y: 0, width: 1800, height: 1130)), ("m27", CGRect(x: -372, y: 1169, width: 2560, height: 1415))] {
+            let frame = SidePanelController.frame(for: visible)
+            png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: frame.width, height: frame.height),
+                "panneau-droite-\(name).png")
+        }
+        side.selected = SideTab.draft(launcher).id
+        let small = SidePanelController.frame(for: CGRect(x: 0, y: 0, width: 1800, height: 1130))
+        png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: small.width, height: small.height),
+            "panneau-droite-nouvelle-discussion.png")
         png(HStack(spacing: 14) {
             ForEach([("travaille", AgentLight.working), ("attend", .waiting), ("fini", .finished), ("vu", .idle), ("erreur", .error)], id: \.0) { item in
                 HStack(spacing: 5) { AgentLightView(light: item.1, size: 9); Text(item.0).font(Theme.mono(11)).foregroundStyle(Theme.text) }
