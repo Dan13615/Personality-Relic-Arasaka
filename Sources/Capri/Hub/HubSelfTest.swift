@@ -103,6 +103,26 @@ enum HubSelfTest {
         check("mode : le dernier permissionMode d'un transcript VS Code",
               AgentModes.lastMode(in: #"{"permissionMode":"default"}\n{"permissionMode":"auto"}"#) == "auto")
         check("mode « Comme dans VS Code » résolu (\(AgentModes.resolveDefault()))", !AgentModes.resolveDefault().isEmpty)
+        // Questions de Claude (AskUserQuestion) : une carte, et les réponses dans updatedInput.answers.
+        let asker = AgentRunner(folder: folder, repo: nil, options: AgentOptions(), title: "Q")
+        asker.apply(["type": "control_request", "request_id": "q1", "request": ["subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+            "input": ["questions": [["question": "Quelle couleur ?", "header": "Couleur", "multiSelect": false,
+                                     "options": [["label": "Rouge", "description": ""], ["label": "Bleu", "description": "le ciel"]]]]]]])
+        check("questions : une carte avec les options (pas une simple autorisation)",
+              asker.pendingPermission?.kind == .question && asker.pendingPermission?.questions.first?.options.map(\.label) == ["Rouge", "Bleu"]
+              && asker.light == .waiting)
+        asker.answerQuestions(asker.pendingPermission!.id, answers: ["Quelle couleur ?": "Bleu"])
+        check("questions : réponse enregistrée, plus rien en attente", asker.pendingPermission == nil && asker.entries.last?.answer == "Bleu")
+        // Plan (ExitPlanMode) : une carte avec le plan et les choix de l'extension ; le mode suit.
+        let planner = AgentRunner(folder: folder, repo: nil, options: AgentOptions(mode: "plan"), title: "P")
+        planner.apply(["type": "control_request", "request_id": "p1", "request": ["subtype": "can_use_tool", "tool_name": "ExitPlanMode",
+                                                                                   "input": ["plan": "## Plan\n1. créer hello.txt"]]])
+        check("plan : une carte avec le plan et 3 choix", planner.pendingPermission?.kind == .plan
+              && planner.pendingPermission?.detail.contains("hello.txt") == true && planner.pendingPermission?.choices == AgentGate.planChoices)
+        planner.answerPlan(planner.pendingPermission!.id, choice: AgentGate.planChoices[0])
+        check("plan : « accepter les modifs » passe en acceptEdits", planner.mode == "acceptEdits" && planner.pendingPermission == nil)
+        check("transcript : résumé de la réponse VS Code",
+              AgentRunner.answerSummary(#"Your questions have been answered: "A ?"="Oui", "B ?"="Rouge, Bleu". You can now"#) == "Oui · Rouge, Bleu")
         // L'arbre du hub : chaque session sous la ligne la plus précise.
         let treePaths = ["/p/ped", "/p/ped/.claude/worktrees/a", "/p/ped/.claude/worktrees/b", "/p/launcher", "/p/launcher/SHREK"]
         let placed = RadarTree.place([("s1", "/p/ped"), ("s2", "/p/ped/.claude/worktrees/a"), ("s3", "/p/ped/.claude/worktrees/b/src"),
@@ -399,6 +419,18 @@ enum HubSelfTest {
             png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: frame.width, height: frame.height),
                 "panneau-droite-\(name).png")
         }
+        // Les cartes de question et de plan.
+        let cards = AgentRunner(folder: project + "/Capri", repo: capriRepo, options: AgentOptions(), title: "Catalogue des états")
+        cards.apply(["type": "control_request", "request_id": "q", "request": ["subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+            "input": ["questions": [
+                ["question": "Quelle langue pour les libellés ?", "header": "Langue", "multiSelect": false,
+                 "options": [["label": "Français", "description": "comme le reste de l'app"], ["label": "Anglais", "description": "comme l'API"]]],
+                ["question": "Quels états garder ?", "header": "États", "multiSelect": true,
+                 "options": [["label": "en_cours", "description": ""], ["label": "bloqué", "description": "attend un tiers"], ["label": "abandonné", "description": ""]]]]]]])
+        cards.apply(["type": "control_request", "request_id": "p", "request": ["subtype": "can_use_tool", "tool_name": "ExitPlanMode",
+            "input": ["plan": "## Plan\n1. Écrire `states.ts`\n2. Ajouter les **libellés** i18n\n3. Lancer les tests"]]])
+        png(AgentProgressView(agent: cards, onSend: { _ in }, onStop: {}, onClose: {}, onOpenVSCode: {}, onTerminal: {}, onRemove: {}, rendering: true)
+            .frame(width: 460, height: 900).background(Theme.background), "cartes-question-plan.png")
         side.selected = SideTab.draft(launcher).id
         let small = SidePanelController.frame(for: CGRect(x: 0, y: 0, width: 1800, height: 1130))
         png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: small.width, height: small.height),

@@ -86,7 +86,7 @@ struct AgentOptions: Codable, Equatable {
 // MARK: - Le journal d'un agent (ce qu'affiche la vue d'avancée)
 
 struct AgentEntry: Identifiable, Equatable {
-    enum Kind: Equatable { case prompt, text, tool, permission, result, error, notice }
+    enum Kind: Equatable { case prompt, text, tool, permission, question, plan, result, error, notice }
     enum ToolState: Equatable { case running, done, failed }
 
     let id: String
@@ -104,6 +104,28 @@ struct AgentEntry: Identifiable, Equatable {
     var answer: String?
     /// Sous-agent : l'outil appelé par un sous-agent (indenté dans la vue).
     var parent: String?
+    /// Les questions que Claude te pose (outil AskUserQuestion).
+    var questions: [AgentQuestion] = []
+}
+
+/// Une question de Claude (AskUserQuestion) : un intitulé court, la question, ses options.
+struct AgentQuestion: Equatable, Identifiable {
+    struct Option: Equatable { let label: String; let description: String }
+    let question: String
+    let header: String
+    let options: [Option]
+    let multiSelect: Bool
+    var id: String { question }
+
+    static func parse(_ input: [String: Any]) -> [AgentQuestion] {
+        (input["questions"] as? [[String: Any]] ?? []).map { q in
+            AgentQuestion(question: q["question"] as? String ?? "?", header: q["header"] as? String ?? "",
+                          options: (q["options"] as? [[String: Any]] ?? []).map {
+                              Option(label: $0["label"] as? String ?? "?", description: $0["description"] as? String ?? "")
+                          },
+                          multiSelect: q["multiSelect"] as? Bool ?? false)
+        }
+    }
 }
 
 struct AgentTask: Identifiable, Equatable {
@@ -559,6 +581,20 @@ final class AgentRunner: ObservableObject, Identifiable {
                 if let subject = input["subject"] as? String { tasks[index].subject = subject }
             }
             return
+        case "AskUserQuestion":
+            // Agent de Capri : la carte de questions arrive par la demande d'autorisation.
+            // Session VS Code / terminal (lecture seule) : on montre les questions, et la réponse au retour.
+            if isExternal {
+                let questions = AgentQuestion.parse(input)
+                append(AgentEntry(id: id, kind: .question, text: questions.count > 1 ? "Claude a posé \(questions.count) questions" : "Claude a posé une question",
+                                  tool: name, parent: parent, questions: questions))
+            }
+            return
+        case "ExitPlanMode" where isExternal:
+            append(AgentEntry(id: id, kind: .plan, text: "Plan proposé", tool: name, detail: input["plan"] as? String ?? "", parent: parent))
+            return
+        case "ExitPlanMode":
+            return   // agent de Capri : la carte de plan arrive par la demande d'autorisation
         case "ToolSearch", "TaskList", "TaskGet":
             return   // de la tuyauterie interne, sans intérêt pour toi
         default:
@@ -581,6 +617,11 @@ final class AgentRunner: ObservableObject, Identifiable {
             return
         }
         guard let index = entries.lastIndex(where: { $0.id == id }) else { return }
+        // Question ou plan d'une session externe : la réponse donnée dans VS Code.
+        if entries[index].kind == .question || entries[index].kind == .plan {
+            entries[index].answer = Self.answerSummary(output)
+            return
+        }
         entries[index].state = isError ? .failed : .done
         // Bash : on garde la sortie (dépliable). Pour les autres, juste l'erreur s'il y en a une.
         if entries[index].tool == "Bash" || isError {
@@ -651,6 +692,28 @@ final class AgentRunner: ObservableObject, Identifiable {
     private func showPermission(requestID: String, request: [String: Any]) {
         let tool = request["tool_name"] as? String ?? "?"
         let input = request["input"] as? [String: Any] ?? [:]
+        // Claude propose son plan (mode Plan) : une carte avec le plan et les choix de l'extension.
+        if tool == "ExitPlanMode" {
+            let entryID = UUID().uuidString
+            append(AgentEntry(id: entryID, kind: .plan, text: "Claude propose ce plan", tool: tool, detail: input["plan"] as? String ?? "",
+                              choices: AgentGate.planChoices))
+            pendingRequests[entryID] = (requestID, input, [])
+            light = .waiting
+            onNeedsPermission(self)
+            return
+        }
+        // Claude te pose des questions : une carte avec les options, comme dans l'extension.
+        // Les réponses repartent dans `updatedInput.answers` ({question: réponse}).
+        if tool == "AskUserQuestion" {
+            let entryID = UUID().uuidString
+            let questions = AgentQuestion.parse(input)
+            append(AgentEntry(id: entryID, kind: .question, text: questions.count > 1 ? "Claude te pose \(questions.count) questions" : "Claude te pose une question",
+                              tool: tool, questions: questions))
+            pendingRequests[entryID] = (requestID, input, [])
+            light = .waiting
+            onNeedsPermission(self)
+            return
+        }
         let suggestions = request["permission_suggestions"] as? [[String: Any]] ?? []
         let describe = Self.describe(tool: tool, input: input, folder: workingDirectory)
         var question = AgentGate.question(tool: tool, input: input, target: describe.target)
@@ -668,6 +731,11 @@ final class AgentRunner: ObservableObject, Identifiable {
     /// Un choix de carte : « Oui », « Oui, et ne plus demander… » (les suggestions du CLI, qu'il
     /// enregistre lui-même là où Claude Code les range), « Non », ou « Non » avec ce qu'il doit faire.
     func answer(_ entryID: String, with choice: String, message: String? = nil) {
+        // Une question ou un plan ne se répond pas par « Oui » : ils ont leur propre carte.
+        if let entry = entries.first(where: { $0.id == entryID }), entry.kind == .question || entry.kind == .plan {
+            if choice == "Non" { answerQuestions(entryID, answers: nil) }
+            return
+        }
         guard let pending = pendingRequests.removeValue(forKey: entryID) else { return }
         if let index = entries.firstIndex(where: { $0.id == entryID }) {
             entries[index].answer = message.map { "\(choice) : \($0)" } ?? choice
@@ -688,8 +756,69 @@ final class AgentRunner: ObservableObject, Identifiable {
         if light == .waiting, pendingRequests.isEmpty { light = .working }
     }
 
+    /// Cette carte attend-elle encore ta réponse ?
+    func isPending(_ entryID: String) -> Bool { pendingRequests[entryID] != nil }
+
     var pendingPermission: AgentEntry? {
-        entries.last { $0.kind == .permission && $0.answer == nil && pendingRequests[$0.id] != nil }
+        entries.last { [.permission, .question, .plan].contains($0.kind) && $0.answer == nil && pendingRequests[$0.id] != nil }
+    }
+
+    /// Ta décision sur un plan : passer à l'action (en acceptant les modifs, ou en les validant une à
+    /// une), ou continuer à planifier avec ta remarque. Comme l'extension : le mode change en même temps.
+    func answerPlan(_ entryID: String, choice: String, feedback: String? = nil) {
+        guard let pending = pendingRequests.removeValue(forKey: entryID) else { return }
+        var response: [String: Any]
+        switch choice {
+        case AgentGate.planChoices[0]:
+            response = ["behavior": "allow", "updatedInput": pending.input,
+                        "updatedPermissions": [["type": "setMode", "mode": "acceptEdits", "destination": "session"]]]
+            mode = "acceptEdits"
+        case AgentGate.planChoices[1]:
+            response = ["behavior": "allow", "updatedInput": pending.input,
+                        "updatedPermissions": [["type": "setMode", "mode": "default", "destination": "session"]]]
+            mode = "default"
+        default:
+            let text = feedback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            response = ["behavior": "deny", "message": text.isEmpty ? "Daniil veut continuer à planifier." : "Daniil veut continuer à planifier : \(text)"]
+        }
+        if let index = entries.firstIndex(where: { $0.id == entryID }) {
+            entries[index].answer = feedback.map { "\(choice) : \($0)" } ?? choice
+        }
+        writeJSON(["type": "control_response",
+                   "response": ["subtype": "success", "request_id": pending.requestID, "response": response]])
+        if light == .waiting, pendingRequests.isEmpty { light = .working }
+    }
+
+    /// « Your questions have been answered: "Q"="R". … » → « R » (pour les sessions en lecture seule).
+    static func answerSummary(_ output: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #""[^"]*"="([^"]*)""#) else { return output }
+        let answers = regex.matches(in: output, range: NSRange(output.startIndex..., in: output)).compactMap {
+            Range($0.range(at: 1), in: output).map { String(output[$0]) }
+        }
+        if !answers.isEmpty { return answers.joined(separator: " · ") }
+        if output.contains("did not answer") { return "pas de réponse" }
+        if output.contains("approved your plan") { return "plan approuvé" }
+        return String(output.prefix(120))
+    }
+
+    /// Tes réponses aux questions de Claude : {question: réponse} (plusieurs choix séparés par des virgules).
+    /// `nil` = « Passer » : Claude continue sans réponse, comme quand on ignore la question.
+    func answerQuestions(_ entryID: String, answers: [String: String]?) {
+        guard let pending = pendingRequests.removeValue(forKey: entryID) else { return }
+        var input = pending.input
+        var response: [String: Any]
+        if let answers {
+            input["answers"] = answers
+            response = ["behavior": "allow", "updatedInput": input]
+        } else {
+            response = ["behavior": "deny", "message": "Daniil a choisi de ne pas répondre à ces questions."]
+        }
+        if let index = entries.firstIndex(where: { $0.id == entryID }) {
+            entries[index].answer = answers.map { $0.sorted { $0.key < $1.key }.map { "\($0.value)" }.joined(separator: " · ") } ?? "ignoré"
+        }
+        writeJSON(["type": "control_response",
+                   "response": ["subtype": "success", "request_id": pending.requestID, "response": response]])
+        if light == .waiting, pendingRequests.isEmpty { light = .working }
     }
 
     /// Changer de mode pendant la session (comme Maj+Tab dans l'extension) : le CLI le prend tout de suite.
@@ -755,6 +884,9 @@ enum AgentGate {
         }
         return nil
     }
+
+    /// Les choix de l'extension pour un plan.
+    static let planChoices = ["Oui, et accepter les modifs", "Oui, en validant chaque modif", "Non, continuer à planifier"]
 
     static func question(tool: String, input: [String: Any], target: String) -> String {
         switch tool {

@@ -843,7 +843,8 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             guard let id = request["id"] as? String, let agent = agentManager.agent(id: id) else { send(["ok": false]); return }
             send(["light": String(describing: agent.light), "title": agent.title, "session": agent.sessionID ?? "",
                   "running": agent.isRunning, "cwd": agent.workingDirectory,
-                  "pending": agent.pendingPermission.map { ["id": $0.id, "text": $0.text, "detail": $0.detail, "choices": $0.choices] } ?? [:],
+                  "pending": agent.pendingPermission.map { ["id": $0.id, "text": $0.text, "detail": $0.detail, "choices": $0.choices,
+                                                           "questions": $0.questions.map { q in ["question": q.question, "options": q.options.map(\.label), "multi": q.multiSelect] }] } ?? [:],
                   "tasks": agent.tasks.map { "\($0.status): \($0.subject)" },
                   "entries": agent.entries.map { e -> String in
                       switch e.kind {
@@ -864,6 +865,19 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             guard let id = request["id"] as? String, let agent = agentManager.agent(id: id), let prompt = request["prompt"] as? String else { send(["ok": false]); return }
             agentManager.send(prompt, to: agent)
             send(["ok": true])
+        case "debug-agent-questions":
+            // Test : répondre aux questions de Claude ({"answers": {"question": "réponse"}}, ou "skip": true).
+            guard let id = request["id"] as? String, let agent = agentManager.agent(id: id),
+                  let pending = agent.pendingPermission, pending.kind == .question else { send(["ok": false]); return }
+            agent.answerQuestions(pending.id, answers: request["skip"] as? Bool == true ? nil : request["answers"] as? [String: String] ?? [:])
+            send(["ok": true])
+        case "debug-agent-plan":
+            // Test : décider d'un plan (index 0 = modifs auto, 1 = valider chaque modif, 2 = continuer à planifier).
+            guard let id = request["id"] as? String, let agent = agentManager.agent(id: id),
+                  let pending = agent.pendingPermission, pending.kind == .plan else { send(["ok": false]); return }
+            let index = min(max(request["index"] as? Int ?? 0, 0), 2)
+            agent.answerPlan(pending.id, choice: AgentGate.planChoices[index], feedback: request["feedback"] as? String)
+            send(["ok": true, "choice": AgentGate.planChoices[index]])
         case "debug-agent-copy":
             // Test : « Copier la réponse » du dernier tour, dans un presse-papiers PRIVÉ (nommé),
             // pour ne jamais écraser ce que Daniil a copié.
@@ -1454,7 +1468,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     private func agentNeedsPermission(_ agent: AgentRunner) {
         guard !agent.isViewed, let pending = agent.pendingPermission else { return }
         alerts.push(RadarAlert(key: "agent-perm:" + agent.id.uuidString, label: "agent",
-                               title: "Claude attend ta permission · " + agent.title,
+                               title: (pending.kind == .question ? "Claude a une question · " : pending.kind == .plan ? "Claude propose un plan · " : "Claude attend ta permission · ") + agent.title,
                                text: pending.text + (pending.detail.isEmpty ? "" : "\n" + ClaudeSessionAlerts.excerpt(pending.detail, limit: 160)),
                                time: ClaudeSessionAlerts.clock(),
                                actions: [RadarAlert.Action(title: "Ouvrir", isPrimary: true) { [weak self] in

@@ -229,6 +229,10 @@ struct AgentProgressView: View {
             ToolRow(entry: entry)
         case .permission:
             PermissionCard(entry: entry) { choice, message in agent.answer(entry.id, with: choice, message: message) }
+        case .question:
+            QuestionCard(entry: entry, interactive: agent.isPending(entry.id), external: agent.isExternal) { answers in agent.answerQuestions(entry.id, answers: answers) }
+        case .plan:
+            PlanCard(entry: entry) { choice, feedback in agent.answerPlan(entry.id, choice: choice, feedback: feedback) }
         case .result:
             VStack(alignment: .leading, spacing: 4) {
                 // « Copier » sous la réponse finale de chaque tour (le dernier texte de Claude).
@@ -409,5 +413,139 @@ struct PermissionCard: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).stroke(AgentLightView.color(.waiting).opacity(entry.answer == nil ? 0.8 : 0.25)))
+    }
+}
+
+
+/// Les questions de Claude (AskUserQuestion), comme dans l'extension : chaque question avec ses
+/// options (un seul choix, ou plusieurs si la question le permet), « Autre… » pour écrire ta
+/// propre réponse, puis « Répondre ». « Passer » laisse Claude continuer sans réponse.
+struct QuestionCard: View {
+    let entry: AgentEntry
+    /// Vrai seulement quand CET agent attend ta réponse (pas pour une session en lecture seule).
+    var interactive = true
+    var external = false
+    var onAnswer: ([String: String]?) -> Void
+    @State private var picked: [String: Set<String>] = [:]
+    @State private var other: [String: String] = [:]
+
+    private func answer(for question: AgentQuestion) -> String? {
+        let typed = other[question.question]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let chosen = question.options.map(\.label).filter { picked[question.question]?.contains($0) == true }
+        let all = chosen + (typed.isEmpty ? [] : [typed])
+        return all.isEmpty ? nil : all.joined(separator: ", ")
+    }
+
+    private var complete: Bool { entry.questions.allSatisfy { answer(for: $0) != nil } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                AgentLightView(light: interactive ? .waiting : .idle)
+                Text(entry.text).font(Theme.mono(11.5, .bold)).foregroundStyle(Theme.text)
+            }
+            if !interactive {
+                // Déjà répondu, ou session VS Code en lecture seule : les questions et la réponse.
+                ForEach(entry.questions) { q in
+                    Text("• " + q.question).font(Theme.mono(10.5)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                }
+                Text("→ " + (entry.answer ?? (external ? "en attente de réponse dans VS Code…" : "pas de réponse"))).font(Theme.mono(10.5, .bold))
+                    .foregroundStyle(entry.answer == nil ? Theme.dim : Theme.green)
+            } else {
+                ForEach(entry.questions) { q in questionView(q) }
+                HStack(spacing: 8) {
+                    Button { onAnswer(Dictionary(uniqueKeysWithValues: entry.questions.compactMap { q in answer(for: q).map { (q.question, $0) } })) } label: {
+                        Text("Envoyer").font(Theme.mono(11, .bold)).foregroundStyle(Theme.background)
+                            .padding(.horizontal, 12).padding(.vertical, 4)
+                            .background(Capsule().fill(complete ? Theme.magenta : Theme.dim))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!complete)
+                    Button("Ignorer") { onAnswer(nil) }.buttonStyle(.plain).font(Theme.mono(11)).foregroundStyle(Theme.dim)
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).stroke(AgentLightView.color(.waiting).opacity(interactive ? 0.8 : 0.25)))
+    }
+
+    private func questionView(_ q: AgentQuestion) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if !q.header.isEmpty { Text(q.header.uppercased()).font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.magenta) }
+            Text(MessageRow.markdown(q.question)).font(Theme.mono(12, .bold)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            ForEach(q.options, id: \.label) { option in
+                let selected = picked[q.question]?.contains(option.label) == true
+                Button {
+                    var set = picked[q.question] ?? []
+                    if q.multiSelect { if selected { set.remove(option.label) } else { set.insert(option.label) } }
+                    else { set = [option.label]; other[q.question] = "" }
+                    picked[q.question] = set
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(q.multiSelect ? (selected ? "☑" : "☐") : (selected ? "◉" : "○"))
+                            .foregroundStyle(selected ? Theme.magenta : Theme.dim)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(option.label).font(Theme.mono(11.5, selected ? .bold : .regular)).foregroundStyle(Theme.text)
+                            if !option.description.isEmpty {
+                                Text(option.description).font(Theme.mono(10)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Theme.magenta.opacity(0.18) : Color.black.opacity(0.25)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            TextField("Autre…", text: Binding(get: { other[q.question] ?? "" }, set: { value in
+                other[q.question] = value
+                if !q.multiSelect, !value.isEmpty { picked[q.question] = [] }
+            }))
+            .textFieldStyle(.plain).font(Theme.mono(11)).foregroundStyle(Theme.text)
+            .padding(6).background(RoundedRectangle(cornerRadius: 6).stroke(Theme.dim.opacity(0.4)))
+        }
+    }
+}
+
+
+/// Le plan proposé par Claude (mode Plan), en Markdown, avec les choix de l'extension :
+/// passer à l'action en acceptant les modifs, ou en les validant une à une, ou continuer à planifier.
+struct PlanCard: View {
+    let entry: AgentEntry
+    var onAnswer: (String, String?) -> Void
+    @State private var feedback = ""
+    @State private var keepPlanning = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                AgentLightView(light: entry.answer == nil && !entry.choices.isEmpty ? .waiting : .idle)
+                Text(entry.text).font(Theme.mono(11.5, .bold)).foregroundStyle(Theme.text)
+            }
+            MarkdownText(text: entry.detail)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.3)))
+            if let answer = entry.answer {
+                Text("→ " + answer).font(Theme.mono(10.5, .bold)).foregroundStyle(Theme.green)
+            } else if keepPlanning {
+                HStack(spacing: 6) {
+                    TextField("Qu'est-ce qu'il doit revoir ?", text: $feedback)
+                        .textFieldStyle(.plain).font(Theme.mono(11.5)).foregroundStyle(Theme.text)
+                        .onSubmit { onAnswer(AgentGate.planChoices[2], feedback) }
+                    Button("Envoyer") { onAnswer(AgentGate.planChoices[2], feedback) }.buttonStyle(.plain)
+                        .font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
+                }
+                .padding(6).background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
+            } else if !entry.choices.isEmpty {
+                ButtonRow(buttons: entry.choices.enumerated().map { index, choice in
+                    ChatButton(title: choice, isPrimary: index == 0) {
+                        if index == 2 { keepPlanning = true } else { onAnswer(choice, nil) }
+                    }
+                })
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).stroke(AgentLightView.color(.waiting).opacity(entry.answer == nil && !entry.choices.isEmpty ? 0.8 : 0.25)))
     }
 }
