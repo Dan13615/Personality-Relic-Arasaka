@@ -86,6 +86,32 @@ final class SidePanelController {
         return (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))) != nil
     }
 
+    /// Test : de VRAIES touches envoyées à la fenêtre du panneau (comme le clavier), dans le
+    /// dernier champ de texte : « a », Entrée, « b », puis ⌘↩. Renvoie le texte avant ⌘↩.
+    func typeForTest() -> String? {
+        func fields(in view: NSView) -> [CapriTextView] {
+            (view as? CapriTextView).map { [$0] } ?? view.subviews.flatMap(fields(in:))
+        }
+        guard let root = panel.contentView, let field = fields(in: root).last else { return nil }
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(field)
+        func key(_ characters: String, code: UInt16, flags: NSEvent.ModifierFlags = []) {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: panel.windowNumber, context: nil, characters: characters,
+                                                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) {
+                    panel.sendEvent(event)
+                }
+            }
+        }
+        key("a", code: 0)
+        key("\r", code: 36)
+        key("b", code: 11)
+        let before = field.string
+        key("\r", code: 36, flags: .command)
+        return before
+    }
+
     /// Test : les infos de la fenêtre.
     var debugInfo: [String: Any] {
         ["key": panel.isKeyWindow, "level": panel.level.rawValue, "occlusionVisible": panel.occlusionState.contains(.visible),
@@ -298,7 +324,7 @@ struct ComposerView: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topLeading) {
-                    if model.prompt.isEmpty {
+                    if rendering && model.prompt.isEmpty {
                         Text("Que doit faire l'agent ici ?  (⌘↩ pour lancer)")
                             .font(Theme.mono(12)).foregroundStyle(Theme.dim).padding(.top, 1).padding(.leading, 5)
                     }
@@ -306,10 +332,9 @@ struct ComposerView: View {
                         Text(model.prompt).font(Theme.mono(12)).foregroundStyle(Theme.text).padding(.leading, 5)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     } else {
-                        TextEditor(text: $model.prompt)
-                            .font(Theme.mono(12)).foregroundStyle(Theme.text)
-                            .scrollContentBackground(.hidden)
-                            .focused($focused)
+                        // Entrée = nouvelle ligne, ⌘↩ = lancer.
+                        GrowingField(text: $model.prompt, placeholder: "Que doit faire l'agent ici ?  (⌘↩ pour lancer)",
+                                     minHeight: 90, maxHeight: 160, autoFocus: true) { launch() }
                     }
                 }
                 .frame(minHeight: 90, maxHeight: 160)
@@ -347,7 +372,7 @@ struct ComposerView: View {
                             .background(Capsule().fill(model.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Theme.dim : Theme.magenta))
                     }
                     .buttonStyle(.plain)
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("Lancer (⌘↩ dans la zone de texte)")
                 }
             }
             .padding(10)

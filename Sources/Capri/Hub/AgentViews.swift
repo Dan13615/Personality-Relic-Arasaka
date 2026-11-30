@@ -302,13 +302,17 @@ struct AgentProgressView: View {
 
     private var replyBar: some View {
         HStack(spacing: 8) {
-            TextField(agent.isExternal ? "Continuer ici (une copie de la session)…" : agent.isRunning ? "Répondre à l'agent…" : "Relancer la session…",
-                      text: $reply, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(Theme.mono(12))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1...4)
-                .onSubmit(send)
+            // Entrée = nouvelle ligne, ⌘↩ = envoyer (comme dans l'extension).
+            Group {
+                if rendering {
+                    Text(reply.isEmpty ? "Répondre à l'agent… (⌘↩ pour envoyer)" : reply).font(Theme.mono(12)).foregroundStyle(Theme.dim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    GrowingField(text: $reply,
+                                 placeholder: (agent.isExternal ? "Continuer ici (une copie de la session)…" : agent.isRunning ? "Répondre à l'agent…" : "Relancer la session…") + "  ⌘↩",
+                                 maxHeight: 120, onCommit: send)
+                }
+            }
             if !agent.isExternal && (agent.light == .working || agent.light == .waiting) {
                 Button(action: onStop) {
                     Label("Stop", systemImage: "stop.circle.fill").font(Theme.mono(12.5, .bold))
@@ -417,9 +421,9 @@ struct PermissionCard: View {
                 Text("→ " + answer).font(Theme.mono(10.5)).foregroundStyle(Theme.dim)
             } else if explaining {
                 HStack(spacing: 6) {
-                    TextField("Que doit-il faire à la place ?", text: $explanation)
-                        .textFieldStyle(.plain).font(Theme.mono(11.5)).foregroundStyle(Theme.text)
-                        .onSubmit { onAnswer("Non", explanation) }
+                    GrowingField(text: $explanation, placeholder: "Que doit-il faire à la place ?  ⌘↩", fontSize: 11.5, maxHeight: 90) {
+                        onAnswer("Non", explanation)
+                    }
                     Button("Envoyer") { onAnswer("Non", explanation) }.buttonStyle(.plain)
                         .font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
                 }
@@ -519,11 +523,13 @@ struct QuestionCard: View {
                 }
                 .buttonStyle(.plain)
             }
-            TextField("Autre…", text: Binding(get: { other[q.question] ?? "" }, set: { value in
+            GrowingField(text: Binding(get: { other[q.question] ?? "" }, set: { value in
                 other[q.question] = value
                 if !q.multiSelect, !value.isEmpty { picked[q.question] = [] }
-            }))
-            .textFieldStyle(.plain).font(Theme.mono(11)).foregroundStyle(Theme.text)
+            }), placeholder: "Autre…", fontSize: 11, maxHeight: 80) {
+                // ⌘↩ dans « Autre… » envoie les réponses, si toutes les questions en ont une.
+                if complete { onAnswer(Dictionary(uniqueKeysWithValues: entry.questions.compactMap { q in answer(for: q).map { (q.question, $0) } })) }
+            }
             .padding(6).background(RoundedRectangle(cornerRadius: 6).stroke(Theme.dim.opacity(0.4)))
         }
     }
@@ -551,9 +557,9 @@ struct PlanCard: View {
                 Text("→ " + answer).font(Theme.mono(10.5, .bold)).foregroundStyle(Theme.green)
             } else if keepPlanning {
                 HStack(spacing: 6) {
-                    TextField("Qu'est-ce qu'il doit revoir ?", text: $feedback)
-                        .textFieldStyle(.plain).font(Theme.mono(11.5)).foregroundStyle(Theme.text)
-                        .onSubmit { onAnswer(AgentGate.planChoices[2], feedback) }
+                    GrowingField(text: $feedback, placeholder: "Qu'est-ce qu'il doit revoir ?  ⌘↩", fontSize: 11.5, maxHeight: 90) {
+                        onAnswer(AgentGate.planChoices[2], feedback)
+                    }
                     Button("Envoyer") { onAnswer(AgentGate.planChoices[2], feedback) }.buttonStyle(.plain)
                         .font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
                 }

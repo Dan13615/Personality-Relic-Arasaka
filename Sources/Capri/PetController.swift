@@ -925,6 +925,13 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             guard let folder = request["folder"] as? String, let repo = Git.info(for: folder) else { send(["ok": false]); return }
             openLauncher(for: repo)
             send(["ok": sidePanel.isVisible])
+        case "debug-side-keys":
+            // Test : vraies touches dans le dernier champ du panneau (Entrée = ligne, ⌘↩ = envoyer).
+            let agentsBefore = agentManager.agents.count
+            let typed = sidePanel.typeForTest()
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            send(["typed": typed ?? "(aucun champ)", "agentsBefore": agentsBefore, "agentsAfter": agentManager.agents.count,
+                  "tabs": sidePanel.model.tabs.map(\.id)])
         case "debug-side-hide":
             sidePanel.hide()
             send(["ok": true])
