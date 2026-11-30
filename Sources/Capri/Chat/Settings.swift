@@ -47,6 +47,10 @@ struct CapriSettings: Codable {
     /// Autorisations « toujours » de dev : "bash:git commit", "edit:EIP"… (révocables dans « Autorisations… »).
     var devAlways: [String] = []
 
+    // MARK: Tour de contrôle
+    /// Le radar : un bandeau en haut de chaque écran avec les fenêtres VS Code, leurs dépôts et branches.
+    var radar: Bool = true
+
     // Lecture tolérante : un réglage absent du fichier garde sa valeur par défaut.
     init() {}
     init(from decoder: Decoder) throws {
@@ -72,6 +76,7 @@ struct CapriSettings: Codable {
         connectorAlways = try c.decodeIfPresent([String].self, forKey: .connectorAlways) ?? d.connectorAlways
         devPowers = try c.decodeIfPresent(Bool.self, forKey: .devPowers) ?? d.devPowers
         devAlways = try c.decodeIfPresent([String].self, forKey: .devAlways) ?? d.devAlways
+        radar = try c.decodeIfPresent(Bool.self, forKey: .radar) ?? d.radar
     }
 
     // MARK: Fichiers

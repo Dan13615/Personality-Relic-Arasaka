@@ -1,0 +1,240 @@
+import AppKit
+import ApplicationServices   // l'API d'Accessibilité (AXUIElement…)
+
+/// Une fenêtre VS Code, telle que le radar la voit.
+struct VSCodeWindow: Equatable, Identifiable {
+    /// Identifiant stable tant que la fenêtre existe (pid de VS Code + empreinte de l'élément AX).
+    let id: String
+    let pid: pid_t
+    let title: String
+    /// Le cadre en coordonnées d'Accessibilité : origine en haut à gauche de l'écran principal,
+    /// y vers le BAS. (Converti en coordonnées Cocoa par `Hub`, sur le fil principal.)
+    let axFrame: CGRect
+    /// Les dossiers ouverts dans cette fenêtre (un seul, ou plusieurs pour un espace de travail).
+    let folders: [String]
+}
+
+/// Lit les fenêtres de VS Code grâce à l'API d'Accessibilité de macOS.
+///
+/// L'Accessibilité, c'est ce qu'utilisent les lecteurs d'écran (VoiceOver) et les outils comme
+/// Rectangle ou Raycast : elle permet de lire le titre et la position des fenêtres des AUTRES
+/// apps, et de les mettre au premier plan. Comme c'est puissant, macOS exige que tu autorises
+/// Capri une fois, dans Réglages Système → Confidentialité et sécurité → Accessibilité.
+///
+/// Les appels d'Accessibilité sont des messages envoyés à VS Code, qui doit répondre : on les
+/// fait sur une file en arrière-plan, pour que Capri reste fluide même si VS Code rame.
+final class WindowWatcher {
+    static let bundleIDs = ["com.microsoft.VSCode", "com.microsoft.VSCodeInsiders"]
+
+    /// Appelé sur le fil principal : les fenêtres, et si Capri a l'autorisation d'Accessibilité.
+    var onUpdate: ([VSCodeWindow], Bool) -> Void = { _, _ in }
+
+    private let queue = DispatchQueue(label: "com.dan13615.capri.windows", qos: .userInitiated)
+    private var timer: DispatchSourceTimer?
+    /// Les éléments AX des fenêtres vues au dernier tour, pour pouvoir les mettre au premier plan.
+    private var elements: [String: AXUIElement] = [:]
+    private var activationObserver: NSObjectProtocol?
+    private var hasPrompted = false
+    private var last: ([VSCodeWindow], Bool)?
+
+    /// Demande l'autorisation (une seule fois : macOS affiche alors sa fenêtre « Capri souhaite
+    /// contrôler cet ordinateur… »), puis relit les fenêtres toutes les 2 s.
+    func start() {
+        if !hasPrompted {
+            hasPrompted = true
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
+        queue.async { [self] in
+            guard timer == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now(), repeating: 2)
+            timer.setEventHandler { [weak self] in self?.poll() }
+            timer.resume()
+            self.timer = timer
+        }
+        // Quand tu passes d'une app à l'autre, on relit tout de suite (sans attendre les 2 s).
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.refresh()
+        }
+    }
+
+    func stop() {
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        activationObserver = nil
+        queue.async { [self] in
+            timer?.cancel()
+            timer = nil
+            elements = [:]
+            last = nil
+        }
+    }
+
+    func refresh() { queue.async { [weak self] in self?.poll() } }
+
+    /// Met une fenêtre au premier plan : l'action AX « Raise », puis on active VS Code.
+    func raise(_ window: VSCodeWindow) {
+        queue.async { [self] in
+            if let element = elements[window.id] {
+                AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+            }
+            DispatchQueue.main.async {
+                NSRunningApplication(processIdentifier: window.pid)?.activate()
+            }
+        }
+    }
+
+    // MARK: Lecture (sur `queue`)
+
+    private func poll() {
+        // Sans prompt : on vérifie juste. La fenêtre de macOS n'est demandée qu'une fois, dans start().
+        let trusted = AXIsProcessTrusted()
+        let found = trusted ? Self.readWindows() : []
+        elements = Dictionary(found.map { ($0.window.id, $0.element) }, uniquingKeysWith: { a, _ in a })
+        let windows = found.map(\.window)
+        if let last, last.0 == windows, last.1 == trusted { return }
+        last = (windows, trusted)
+        DispatchQueue.main.async { [weak self] in self?.onUpdate(windows, trusted) }
+    }
+
+    /// Lit maintenant les fenêtres de VS Code (il faut l'autorisation d'Accessibilité).
+    static func readWindows() -> [(window: VSCodeWindow, element: AXUIElement)] {
+        let locks = IDELock.readAll()
+        var raw: [(id: String, pid: pid_t, title: String, frame: CGRect, element: AXUIElement)] = []
+        let apps = NSWorkspace.shared.runningApplications.filter { bundleIDs.contains($0.bundleIdentifier ?? "") }
+        for app in apps {
+            let appElement = AXUIElementCreateApplication(app.processIdentifier)
+            // Si VS Code ne répond pas en 0,5 s, on passe : on réessaiera au prochain tour.
+            AXUIElementSetMessagingTimeout(appElement, 0.5)
+            for window in copy(appElement, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
+                // On ignore les fenêtres réduites dans le Dock et les petites fenêtres annexes.
+                if copy(window, kAXMinimizedAttribute) as? Bool == true { continue }
+                if let subrole = copy(window, kAXSubroleAttribute) as? String, subrole != kAXStandardWindowSubrole as String { continue }
+                guard let frame = frame(of: window) else { continue }
+                let title = copy(window, kAXTitleAttribute) as? String ?? ""
+                let id = "\(app.processIdentifier):\(CFHash(window))"
+                raw.append((id, app.processIdentifier, title, frame, window))
+            }
+        }
+        let folders = resolveFolders(titles: raw.map(\.title), locks: locks)
+        return raw.enumerated().map { index, entry in
+            (VSCodeWindow(id: entry.id, pid: entry.pid, title: entry.title, axFrame: entry.frame, folders: folders[index]), entry.element)
+        }
+    }
+
+    private static func copy(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
+        var value: AnyObject?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    /// Position et taille arrivent emballées dans des `AXValue` : on les déballe en CGPoint/CGSize.
+    private static func frame(of window: AXUIElement) -> CGRect? {
+        guard let positionValue = copy(window, kAXPositionAttribute), let sizeValue = copy(window, kAXSizeAttribute),
+              CFGetTypeID(positionValue) == AXValueGetTypeID(), CFGetTypeID(sizeValue) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero, size = CGSize.zero
+        AXValueGetValue(positionValue as! AXValue, .cgPoint, &point)
+        AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+        return CGRect(origin: point, size: size)
+    }
+
+    // MARK: Titre → dossiers
+
+    /// Ce qu'on tire du titre. Avec le réglage VS Code
+    /// `"window.title": "${dirty}${activeEditorShort}${separator}${rootName}${separator}${rootPath}"`,
+    /// un titre ressemble à « main.swift - Capri - ~/Project/Capri ».
+    struct ParsedTitle: Equatable {
+        var path: String?
+        var segments: [String]
+    }
+
+    static func parseTitle(_ title: String) -> ParsedTitle {
+        // `${separator}` vaut « - » (parfois « — ») entouré d'espaces.
+        let separators = [" - ", " — "]
+        var segments = [title]
+        for separator in separators {
+            segments = segments.flatMap { $0.components(separatedBy: separator) }
+        }
+        segments = segments.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        // Le chemin est le DERNIER élément du titre : on cherche le premier séparateur suivi de
+        // « / » ou « ~/ », et on garde tout ce qui suit (même si le chemin contient « - »).
+        var path: String?
+        for separator in separators {
+            for start in ["/", "~/"] {
+                if let range = title.range(of: separator + start) {
+                    let candidate = String(title[title.index(range.lowerBound, offsetBy: separator.count)...])
+                    if path == nil || candidate.count > path!.count { path = candidate }
+                }
+            }
+        }
+        if path == nil, let first = segments.first, first.hasPrefix("/") || first.hasPrefix("~/") { path = first }
+        if let p = path {
+            path = (p.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
+        }
+        return ParsedTitle(path: path, segments: segments)
+    }
+
+    /// Les dossiers d'un fichier d'espace de travail (.code-workspace, du JSON avec commentaires).
+    /// On cherche juste les « "path": "…" », relatifs au dossier du fichier.
+    static func workspaceFolders(file: String) -> [String] {
+        guard let text = try? String(contentsOfFile: file, encoding: .utf8),
+              let regex = try? NSRegularExpression(pattern: #""path"\s*:\s*"([^"]+)""#) else { return [] }
+        let base = (file as NSString).deletingLastPathComponent
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            guard let range = Range(match.range(at: 1), in: text) else { return nil }
+            let raw = (String(text[range]) as NSString).expandingTildeInPath
+            let full = raw.hasPrefix("/") ? raw : (base as NSString).appendingPathComponent(raw)
+            return (full as NSString).standardizingPath
+        }
+    }
+
+    /// Retrouve les dossiers de chaque fenêtre, dans l'ordre des titres donnés.
+    ///
+    /// 1. Le chemin complet dans le titre (grâce au réglage `window.title`) ;
+    /// 2. sinon, un nom de dossier du titre qui correspond à un dossier d'un verrou IDE ;
+    /// 3. sinon (espace de travail sans nom, plusieurs dossiers), s'il ne reste qu'une fenêtre et
+    ///    qu'un verrou non attribués, ils vont ensemble.
+    static func resolveFolders(titles: [String], locks: [IDELock]) -> [[String]] {
+        var result = Array(repeating: [String](), count: titles.count)
+        var claimed = Set<Int>()   // ports des verrous déjà attribués
+        var unresolved: [Int] = []
+        for (index, title) in titles.enumerated() {
+            let parsed = parseTitle(title)
+            if let path = parsed.path {
+                let folders = path.hasSuffix(".code-workspace") ? workspaceFolders(file: path) : [path]
+                if !folders.isEmpty {
+                    result[index] = folders
+                    if let lock = locks.first(where: { !Set($0.workspaceFolders).isDisjoint(with: folders) }) { claimed.insert(lock.port) }
+                    continue
+                }
+            }
+            let names = Set(parsed.segments.map { $0.replacingOccurrences(of: " (Workspace)", with: "").replacingOccurrences(of: " (Espace de travail)", with: "") })
+            if let lock = locks.first(where: { lock in !claimed.contains(lock.port) && lock.workspaceFolders.contains { names.contains(($0 as NSString).lastPathComponent) } }) {
+                if lock.workspaceFolders.count == 1 {
+                    result[index] = lock.workspaceFolders
+                } else {
+                    // Plusieurs dossiers : on met en premier celui dont le nom est dans le titre.
+                    let named = lock.workspaceFolders.filter { names.contains(($0 as NSString).lastPathComponent) }
+                    result[index] = named + lock.workspaceFolders.filter { !named.contains($0) }
+                }
+                claimed.insert(lock.port)
+                continue
+            }
+            unresolved.append(index)
+        }
+        let free = locks.filter { !claimed.contains($0.port) && !$0.workspaceFolders.isEmpty }
+        if unresolved.count == 1, free.count == 1 {
+            result[unresolved[0]] = free[0].workspaceFolders
+        }
+        return result
+    }
+
+    /// Convertit un cadre d'Accessibilité (origine en haut à gauche de l'écran principal, y vers
+    /// le bas) en cadre Cocoa (origine en bas à gauche de l'écran principal, y vers le haut).
+    /// Un écran placé AU-DESSUS du principal (ton M27 au-dessus du MacBook) a donc des y
+    /// négatifs en Accessibilité, et des y plus grands que la hauteur du principal en Cocoa.
+    static func cocoaFrame(fromAX frame: CGRect, primaryScreenHeight: CGFloat) -> CGRect {
+        CGRect(x: frame.minX, y: primaryScreenHeight - frame.maxY, width: frame.width, height: frame.height)
+    }
+}

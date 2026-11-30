@@ -68,6 +68,10 @@ MainActor.assumeIsolated {
     if arguments.contains("--dev-selftest") {
         DevSelfTest.run()
     }
+    // `Capri --hub-selftest` : verrous IDE (sans le jeton), état git et fenêtres VS Code.
+    if arguments.contains("--hub-selftest") {
+        HubSelfTest.run()
+    }
     if arguments.contains("--voice-selftest") {
         VoiceSelfTest.run()
     }

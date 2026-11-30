@@ -53,6 +53,11 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     /// Vrai quand elle redescend après une notification : pas de « Aïe, bobo… » à l'atterrissage.
     private var silentLanding = false
 
+    // MARK: Tour de contrôle (radar)
+    /// Le hub rassemble fenêtres VS Code, verrous IDE et état git ; le radar l'affiche en haut des écrans.
+    let hub = Hub()
+    private(set) lazy var radar = RadarStripController(hub: hub)
+
     /// Fournit le menu (clic droit). C'est `CapriMenu` qui le construit.
     var menuProvider: (() -> NSMenu)?
 
@@ -196,6 +201,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         setUpChat()
         setUpPowers()
         machine.start()
+        if settings.radar { radar.start() }
         log.notice("Capri démarrée (taille \(self.size.rawValue, privacy: .public))")
     }
 
@@ -1050,6 +1056,13 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     }
 
     // MARK: - Actions du menu
+
+    /// Menu « Radar » : allume ou éteint le bandeau des fenêtres VS Code (réglage gardé).
+    func toggleRadar() {
+        settings.radar.toggle()
+        settings.save()
+        if settings.radar { radar.start() } else { radar.stop() }
+    }
 
     func toggleCalm() {
         machine.setCalm(!machine.isCalm)
