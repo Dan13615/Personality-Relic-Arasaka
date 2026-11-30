@@ -63,6 +63,11 @@ final class SidePanelController {
     var screen: () -> NSScreen? = { NSScreen.main }
     private let panel = ChatPanel()
     private var subscription: AnyCancellable?
+    /// Vrai une fois la vue SwiftUI posée dans la fenêtre.
+    /// (Bug du 30 novembre : on testait `panel.contentView == nil`, mais une fenêtre AppKit a
+    /// TOUJOURS une vue de contenu vide par défaut. La vue n'était donc jamais posée : le panneau
+    /// s'ouvrait bien à droite… complètement transparent, donc invisible.)
+    private var isHosted = false
 
     init() {
         panel.onCancel = { [weak self] in self?.hide() }
@@ -72,6 +77,21 @@ final class SidePanelController {
     }
 
     var isVisible: Bool { panel.isVisible }
+
+    /// Test : l'image du contenu du panneau (sans autorisation « Enregistrement de l'écran » :
+    /// Capri dessine sa propre fenêtre dans une image).
+    func snapshot(to path: String) -> Bool {
+        guard let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))) != nil
+    }
+
+    /// Test : les infos de la fenêtre.
+    var debugInfo: [String: Any] {
+        ["key": panel.isKeyWindow, "level": panel.level.rawValue, "occlusionVisible": panel.occlusionState.contains(.visible),
+         "alpha": panel.alphaValue, "content": NSStringFromRect(panel.contentView?.frame ?? .zero),
+         "fitting": NSStringFromSize(panel.contentView?.fittingSize ?? .zero)]
+    }
     var frame: CGRect { panel.frame }
     var screenID: CGDirectDisplayID? { isVisible ? screen()?.displayID : nil }
 
@@ -127,11 +147,13 @@ final class SidePanelController {
 
     func show(key: Bool) {
         log.notice("Panneau de droite : ouvert (\(self.model.tabs.count) onglet(s))")
-        if panel.contentView == nil {
+        if !isHosted {
             panel.contentView = NSHostingView(rootView: SidePanelView(model: model, actions: { [weak self] in self?.actions ?? SideActions() }))
+            isHosted = true
         }
         place()
         if key { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
+        log.notice("Panneau de droite : cadre \(NSStringFromRect(self.panel.frame), privacy: .public) sur \(self.screen()?.localizedName ?? "?", privacy: .public), contenu \(NSStringFromSize(self.panel.contentView?.fittingSize ?? .zero), privacy: .public)")
         updateViewed()
     }
 

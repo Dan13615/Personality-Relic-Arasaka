@@ -94,6 +94,8 @@ final class RadarStripController {
     var menuProvider: () -> NSMenu? = { nil }
     /// Le bandeau a bougé ou changé de taille / d'écran : les alertes et le panneau suivent.
     var onLayout: () -> Void = {}
+    /// Vrai quand le bandeau ne doit pas changer d'écran (le panneau de droite est ouvert dessous).
+    var isPinned: () -> Bool = { false }
     /// Le nom de l'écran choisi dans le menu (vide = « Celui où je travaille »).
     var preferredScreenName: () -> String = { "" }
     /// Clic sur un dépôt, un worktree ou sa branche : une nouvelle discussion dans ce dossier.
@@ -210,6 +212,8 @@ final class RadarStripController {
     /// mais seulement quand cet écran est le même depuis 1 s.
     private func checkScreen() {
         guard isRunning, preferredScreenName().isEmpty || !NSScreen.screens.contains(where: { $0.localizedName == preferredScreenName() }) else { return }
+        // Panneau de droite ouvert : le bandeau reste avec lui sur cet écran.
+        if isPinned() { pending = nil; return }
         guard let target = Self.frontmostWindowScreen()?.displayID, target != screenID else { pending = nil; return }
         if let pending, pending.id == target {
             if Date().timeIntervalSince(pending.since) >= 1 {

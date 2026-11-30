@@ -891,6 +891,12 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             }
             openExternal(session)
             send(["ok": sidePanel.isVisible])
+        case "debug-side-snapshot":
+            send(["ok": sidePanel.snapshot(to: request["path"] as? String ?? "/tmp/capri-side.png"), "info": sidePanel.debugInfo])
+        case "debug-open-launcher":
+            guard let folder = request["folder"] as? String, let repo = Git.info(for: folder) else { send(["ok": false]); return }
+            openLauncher(for: repo)
+            send(["ok": sidePanel.isVisible])
         case "debug-side-hide":
             sidePanel.hide()
             send(["ok": true])
@@ -1227,6 +1233,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         radar.onOpenAgent = { [weak self] agent in self?.openProgress(agent) }
         radar.onExternal = { [weak self] session in self?.openExternal(session) }
         sidePanel.screen = { [weak self] in self?.radar.screen ?? NSScreen.withMouse }
+        radar.isPinned = { [weak self] in self?.sidePanel.isVisible ?? false }
         sidePanel.actions = SideActions(
             launch: { [weak self] draft in self?.launch(draft) },
             send: { [weak self] agent, text in
