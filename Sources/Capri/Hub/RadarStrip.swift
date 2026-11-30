@@ -360,6 +360,25 @@ struct RadarSession: Identifiable {
     var isActive: Bool { light == .working || light == .waiting || light == .finished }
 }
 
+/// L'arbre du bandeau déplié : sous quelle ligne (dépôt, worktree, sous-module) ranger chaque session.
+enum RadarTree {
+    /// La ligne la plus précise qui contient ce dossier (« ped/.claude/worktrees/x » → le worktree, pas « ped »).
+    static func deepest(_ folder: String, among paths: [String]) -> String? {
+        paths.filter { folder == $0 || folder.hasPrefix($0 + "/") }.max { $0.count < $1.count }
+    }
+
+    /// (identifiant, dossier) des sessions → par ligne, et celles qui ne sont dans aucun dépôt.
+    static func place(_ sessions: [(id: String, folder: String)], among paths: [String]) -> (byPath: [String: [String]], others: [String]) {
+        var byPath: [String: [String]] = [:]
+        var others: [String] = []
+        for session in sessions {
+            if let path = deepest(session.folder, among: paths) { byPath[path, default: []].append(session.id) }
+            else { others.append(session.id) }
+        }
+        return (byPath, others)
+    }
+}
+
 /// Quelle session montrer dans l'encart replié (et combien d'autres sont actives, le « +N »).
 enum RadarSummary {
     /// 1. une session qui attend ta permission ; 2. celle de la fenêtre VS Code de devant si elle
@@ -409,13 +428,16 @@ struct RadarStripView: View {
         let repos = windows.flatMap { $0.window.groups.flatMap(\.all) }
         let frontPaths = Set(frontWindow?.groups.flatMap { $0.all.map(\.path) } ?? [])
         let mine = agents.agents.map { agent in
-            RadarSession(id: agent.id.uuidString, light: agent.light, title: agent.title, branch: agent.repo?.branchLabel,
-                         folder: agent.folder, startedAt: agent.startedAt, isCapri: true,
+            // Son vrai dossier de travail (le worktree, s'il en a créé un) : l'arbre le range sous la bonne ligne.
+            let place = RadarTree.deepest(agent.workingDirectory, among: repos.map(\.path)).flatMap { p in repos.first { $0.path == p } }
+            return RadarSession(id: agent.id.uuidString, light: agent.light, title: agent.title,
+                         branch: place?.branchLabel ?? agent.repo?.branchLabel,
+                         folder: agent.workingDirectory, startedAt: agent.startedAt, isCapri: true,
                          isFrontWindow: frontPaths.contains(agent.folder), agent: agent)
         }
         let others = agents.externals.map { session in
             RadarSession(id: session.id, light: session.light ?? .idle, title: session.name,
-                         branch: repos.first { $0.path == session.cwd }?.branchLabel,
+                         branch: RadarTree.deepest(session.cwd, among: repos.map(\.path)).flatMap { p in repos.first { $0.path == p } }?.branchLabel,
                          folder: session.cwd, startedAt: session.startedAt, isCapri: false,
                          isFrontWindow: frontPaths.contains(session.cwd), external: session)
         }
@@ -510,32 +532,15 @@ struct RadarStripView: View {
 
     // MARK: Déplié
 
-    /// Les sessions d'abord, puis les dépôts (avec worktrees et sous-modules) de tous les écrans,
-    /// puis « ＋ Nouvel agent… ». Clic sur une session = sa discussion ; sur un dépôt = une nouvelle.
+    /// UN arbre : chaque dépôt, puis ses worktrees et sous-modules, et sous chaque ligne (en retrait)
+    /// les sessions qui tournent dans son dossier (la ligne la plus précise gagne). Les sessions hors
+    /// de tout dépôt vont dans « Autres sessions », en bas. Clic sur une session = sa discussion ;
+    /// sur une ligne de dépôt = une nouvelle discussion ; ↗ = la fenêtre VS Code devant.
     private var expandedView: some View {
-        let list = sessions.sorted { rank($0) == rank($1) ? $0.startedAt > $1.startedAt : rank($0) < rank($1) }
+        let tree = RadarTree.place(sessions.map { ($0.id, $0.folder) }, among: allRepos.map(\.path))
+        let orphans = sessions.filter { tree.others.contains($0.id) }
         return VStack(alignment: .leading, spacing: 8) {
-            if !list.isEmpty {
-                Text("SESSIONS").font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.magenta)
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(list.prefix(12)) { session in
-                        Button { open(session) } label: {
-                            HStack(spacing: 6) {
-                                AgentLightView(light: session.light)
-                                Text(session.title).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: 260, alignment: .leading)
-                                if let branch = session.branch { Text(branch).foregroundStyle(Theme.magenta).lineLimit(1) }
-                                Spacer(minLength: 8)
-                                Text(session.isCapri ? "capri" : (session.external?.kind ?? "")).font(Theme.mono(9.5)).foregroundStyle(Theme.dim)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(session.folder)
-                    }
-                }
-            }
             if !windows.isEmpty {
-                Text("DÉPÔTS").font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.magenta).padding(.top, list.isEmpty ? 0 : 4)
                 ForEach(windows, id: \.window.id) { entry in
                     VStack(alignment: .leading, spacing: 3) {
                         Button { onRaise(entry.window) } label: {
@@ -553,12 +558,16 @@ struct RadarStripView: View {
                             Text("   (pas de dépôt git)").foregroundStyle(Theme.dim)
                         }
                         ForEach(entry.window.groups) { group in
-                            row(group.main, prefix: "", window: entry.window)
-                            ForEach(group.worktrees) { row($0, prefix: "  ⎇ ", window: entry.window) }
-                            ForEach(group.submodules) { row($0, prefix: "  ◫ ", window: entry.window) }
+                            row(group.main, prefix: "", window: entry.window, tree: tree.byPath)
+                            ForEach(group.worktrees) { row($0, prefix: "  ⎇ ", window: entry.window, tree: tree.byPath) }
+                            ForEach(group.submodules) { row($0, prefix: "  ◫ ", window: entry.window, tree: tree.byPath) }
                         }
                     }
                 }
+            }
+            if !orphans.isEmpty {
+                Text("AUTRES SESSIONS").font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.magenta).padding(.top, 2)
+                ForEach(orphans.sorted { $0.startedAt > $1.startedAt }.prefix(8)) { session in sessionRow(session, indent: "") }
             }
             Menu {
                 ForEach(allRepos) { repo in Button("\(repo.name) · \(repo.branchLabel)") { onLaunch(repo) } }
@@ -572,10 +581,6 @@ struct RadarStripView: View {
         .font(Theme.mono(11))
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(minWidth: 380, alignment: .leading)
-    }
-
-    private func rank(_ session: RadarSession) -> Int {
-        switch session.light { case .waiting: 0; case .working: 1; case .finished: 2; case .error: 3; case .idle: 4 }
     }
 
     private var allRepos: [GitRepoInfo] {
@@ -592,10 +597,46 @@ struct RadarStripView: View {
         return parts.isEmpty ? "VS Code" : parts.joined(separator: " · ")
     }
 
-    /// Une ligne : clic = nouvelle discussion ICI ; les lumières des sessions de ce dossier ; ↗ = VS Code devant.
-    private func row(_ repo: GitRepoInfo, prefix: String, window: RadarWindow) -> some View {
+    /// Une ligne : clic = nouvelle discussion ICI ; ↗ = VS Code devant. Dessous, en retrait, les
+    /// sessions qui tournent dans CE dossier (dépôt, worktree ou sous-modules), avec leur branche.
+    private func row(_ repo: GitRepoInfo, prefix: String, window: RadarWindow, tree: [String: [String]]) -> some View {
+        let ids = Set(tree[repo.path] ?? [])
+        let here = sessions.filter { ids.contains($0.id) }.sorted { $0.startedAt > $1.startedAt }
+        let indent = String(repeating: " ", count: prefix.count + 2)
+        return VStack(alignment: .leading, spacing: 2) {
+            repoLine(repo, prefix: prefix, window: window)
+            ForEach(here.prefix(8)) { session in sessionRow(session, indent: indent) }
+        }
+    }
+
+    /// Une session dans l'arbre : sa lumière, son titre, son étiquette (capri, vscode, terminal…).
+    private func sessionRow(_ session: RadarSession, indent: String) -> some View {
+        Button { open(session) } label: {
+            HStack(spacing: 5) {
+                Text(indent + "↳").foregroundStyle(Theme.dim)
+                AgentLightView(light: session.light)
+                Text(session.title).foregroundStyle(session.light == .idle ? Theme.dim : Theme.text)
+                    .lineLimit(1).frame(maxWidth: 280, alignment: .leading)
+                Text(tag(session)).font(Theme.mono(9)).foregroundStyle(Theme.dim)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(session.folder)
+    }
+
+    private func tag(_ session: RadarSession) -> String {
+        if session.isCapri { return "capri" }
+        guard let external = session.external else { return "" }
+        if let host = ProcessTree.hostApplication(of: external.pid)?.localizedName {
+            return host.contains("Code") ? "vscode" : host.lowercased()
+        }
+        return external.kind
+    }
+
+    private func repoLine(_ repo: GitRepoInfo, prefix: String, window: RadarWindow) -> some View {
         let isOpen = window.openPaths.contains(repo.path)
-        let here = sessions.filter { $0.folder == repo.path && $0.light != .idle }
         return HStack(spacing: 6) {
             Button { onLaunch(repo) } label: {
                 HStack(spacing: 6) {
@@ -609,11 +650,6 @@ struct RadarStripView: View {
             }
             .buttonStyle(.plain)
             .help("Nouvelle discussion dans \(repo.path)")
-            ForEach(here) { session in
-                Button { open(session) } label: { AgentLightView(light: session.light) }
-                    .buttonStyle(.plain)
-                    .help(session.title)
-            }
             Spacer(minLength: 0)
             Button { onRaise(window) } label: { Text("↗").foregroundStyle(Theme.dim) }
                 .buttonStyle(.plain)

@@ -81,23 +81,62 @@ enum HubSelfTest {
         func value(_ flag: String) -> String? { args.firstIndex(of: flag).map { args[$0 + 1] } }
         check("arguments : modèle, effort, mode, worktree",
               value("--model") == "opus" && value("--effort") == "high" && value("--permission-mode") == "acceptEdits" && value("--worktree") == "wt")
-        check("arguments : relais d'autorisation + pas de Co-Authored-By",
-              value("--permission-prompt-tool") == "mcp__capri_agent__approve" && (value("--settings") ?? "").contains("includeCoAuthoredBy"))
+        check("arguments : autorisations par stdio + pas de Co-Authored-By",
+              value("--permission-prompt-tool") == "stdio" && (value("--settings") ?? "").contains("includeCoAuthoredBy"))
         check("arguments : ni --setting-sources ni persona", !args.contains("--setting-sources") && !args.contains("--system-prompt"))
         let byDefault = AgentRunner.arguments(options: AgentOptions(), title: "T", context: "C", mcpConfig: nil, worktreeName: nil, resume: "abc")
         check("arguments : modèle par défaut = pas de --model, reprise = --resume",
               !byDefault.contains("--model") && !byDefault.contains("--effort") && byDefault.contains("--resume"))
         check("versions : 2.1.99 < 2.1.332", ClaudeVersions.compare("2.1.99", "2.1.332") && !ClaudeVersions.compare("2.1.332", "2.1.278"))
         let folder = home + "/Project/demo"
-        check("interdit : sudo", AgentGate.hardBan(tool: "Bash", input: ["command": "sudo rm -rf /"], folder: folder) != nil)
-        check("interdit : .env", AgentGate.hardBan(tool: "Read", input: ["file_path": folder + "/.env"], folder: folder) != nil)
-        check("permis : .env.example", AgentGate.hardBan(tool: "Read", input: ["file_path": folder + "/.env.example"], folder: folder) == nil)
-        check("interdit : fichier hors du dossier", AgentGate.hardBan(tool: "Edit", input: ["file_path": home + "/Project/autre/a.swift"], folder: folder) != nil)
-        check("interdit : cat ~/.ssh/id_ed25519", AgentGate.hardBan(tool: "Bash", input: ["command": "cat ~/.ssh/id_ed25519"], folder: folder) != nil)
-        check("interdit : commande vers un autre projet", AgentGate.hardBan(tool: "Bash", input: ["command": "ls ~/Project/autre"], folder: folder) != nil)
-        check("permis : git status, fichier du dossier", AgentGate.hardBan(tool: "Bash", input: ["command": "git status && swift build"], folder: folder) == nil
-              && AgentGate.hardBan(tool: "Edit", input: ["file_path": folder + "/Sources/a.swift"], folder: folder) == nil)
-        check("« Toujours » Bash = deux premiers mots", AgentGate.alwaysKey(tool: "Bash", input: ["command": "swift build -c release"]) == "Bash:swift build")
+        // Autorisations comme l'extension : les demandes et suggestions viennent du CLI (stdio).
+        let bashSuggestion: [[String: Any]] = [["type": "addRules", "rules": [["toolName": "Bash", "ruleContent": "npm test:*"]],
+                                                 "behavior": "allow", "destination": "localSettings"]]
+        check("carte Bash : Oui / ne plus demander « npm test:* » dans ce projet / Non / Non et dire quoi faire",
+              AgentGate.choices(suggestions: bashSuggestion) == ["Oui", "Oui, et ne plus demander « npm test:* » dans ce projet", "Non", "Non, et dire quoi faire…"])
+        check("carte modif : « toutes les modifs de la session » (setMode acceptEdits)",
+              AgentGate.suggestionLabel([["type": "setMode", "mode": "acceptEdits", "destination": "session"]]) == "Oui, toutes les modifs de la session")
+        check("carte sans suggestion : Oui / Non / Non et dire quoi faire", AgentGate.choices(suggestions: []).count == 3)
+        let stdioArgs = AgentRunner.arguments(options: AgentOptions(), title: "T", context: "C", worktreeName: nil, resume: nil)
+        check("arguments : demandes d'autorisation par stdio, sans relais MCP",
+              stdioArgs.contains("stdio") && !stdioArgs.contains("--mcp-config") && !stdioArgs.contains("mcp__capri_agent__approve"))
+        check("mode : le dernier permissionMode d'un transcript VS Code",
+              AgentModes.lastMode(in: #"{"permissionMode":"default"}\n{"permissionMode":"auto"}"#) == "auto")
+        check("mode « Comme dans VS Code » résolu (\(AgentModes.resolveDefault()))", !AgentModes.resolveDefault().isEmpty)
+        // L'arbre du hub : chaque session sous la ligne la plus précise.
+        let treePaths = ["/p/ped", "/p/ped/.claude/worktrees/a", "/p/ped/.claude/worktrees/b", "/p/launcher", "/p/launcher/SHREK"]
+        let placed = RadarTree.place([("s1", "/p/ped"), ("s2", "/p/ped/.claude/worktrees/a"), ("s3", "/p/ped/.claude/worktrees/b/src"),
+                                      ("s4", "/p/launcher/SHREK"), ("s5", "/tmp/ailleurs"), ("s6", "/p/ped/packages/core")], among: treePaths)
+        check("arbre : dépôt, 2 worktrees, sous-module, et « Autres sessions »",
+              placed.byPath["/p/ped"] == ["s1", "s6"] && placed.byPath["/p/ped/.claude/worktrees/a"] == ["s2"]
+              && placed.byPath["/p/ped/.claude/worktrees/b"] == ["s3"] && placed.byPath["/p/launcher/SHREK"] == ["s4"]
+              && placed.byPath["/p/launcher"] == nil && placed.others == ["s5"])
+        check("arbre : « ped2 » n'est pas dans « ped »", RadarTree.deepest("/p/ped2", among: treePaths) == nil)
+        // Copier la réponse finale : le dernier texte de Claude avant le résultat, dans un presse-papiers privé.
+        let copyEntries = [AgentEntry(id: "p", kind: .prompt, text: "fais"), AgentEntry(id: "t1", kind: .text, text: "Je regarde."),
+                           AgentEntry(id: "s", kind: .text, text: "(sous-agent)", parent: "sous-agent"),
+                           AgentEntry(id: "t2", kind: .text, text: "[humeur:fiere] ## Fini\n- **ok**"), AgentEntry(id: "r", kind: .result, text: "✓")]
+        let final = AgentProgressView.finalAnswer(in: copyEntries, before: "r")
+        check("copier : la réponse finale (pas le sous-agent)", final == "[humeur:fiere] ## Fini\n- **ok**")
+        let privateBoard = NSPasteboard(name: NSPasteboard.Name("com.dan13615.capri.selftest"))
+        let previousBoard = Clipboard.pasteboard
+        Clipboard.pasteboard = privateBoard
+        Clipboard.copy(MarkdownText.clean(final ?? ""))
+        Clipboard.pasteboard = previousBoard
+        check("copier : Markdown brut, sans balise d'humeur", privateBoard.string(forType: .string) == "## Fini\n- **ok**")
+        privateBoard.releaseGlobally()
+        check("personnalité : Capri + bloc d'adaptation avant le contexte",
+              AgentRunner.context(folder: "/x", repo: nil, changedFiles: [], persona: true).contains("## Dans cette session de code")
+              && !AgentRunner.context(folder: "/x", repo: nil, changedFiles: [], persona: false).contains("Dans cette session de code"))
+        // Markdown en blocs.
+        let md = MarkdownText.blocks("[humeur:joyeuse] # Titre\n\nDu **gras**.\n- un\n  - deux\n1. premier\n```swift\nlet a = 1\n```\n| a | b |\n> cité")
+        check("markdown : bloc de code non fermé (pendant l'écriture) = du code",
+              MarkdownText.blocks("Voici :\n```js\nlet a") == [.paragraph("Voici :"), .code(language: "js", text: "let a")])
+        check("markdown : balise d'humeur retirée", MarkdownText.clean("[humeur:joyeuse] Salut") == "Salut")
+        check("markdown : titre, paragraphe, listes, code, tableau, citation",
+              md == [.heading(1, "Titre"), .paragraph("Du **gras**."), .bullet(indent: 0, marker: "•", text: "un"),
+                     .bullet(indent: 1, marker: "•", text: "deux"), .bullet(indent: 0, marker: "1.", text: "premier"),
+                     .code(language: "swift", text: "let a = 1"), .table("| a | b |"), .quote("cité")])
 
         let runner = AgentRunner(folder: folder, repo: nil, options: AgentOptions(), title: "Test")
         let fixtures: [[String: Any]] = [
@@ -331,6 +370,11 @@ enum HubSelfTest {
                 ["type": "tool_use", "id": "g", "name": "TaskUpdate", "input": ["taskId": "2", "status": "in_progress"]],
                 ["type": "tool_use", "id": "h", "name": "Bash", "input": ["command": "swift build -c release", "description": "Compiler"]]]]],
             ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "f", "content": "ok"]]]],
+            ["type": "assistant", "message": ["content": [["type": "text", "text": "## Bouton ajouté\nJ'ai glissé un **⧉** au bout de chaque ligne :\n- clic = le chemin copié\n- rien d'autre ne bouge\n\n```swift\nButton(\"⧉\") { Clipboard.copy(repo.path) }\n```"]]]],
+            ["type": "control_request", "request_id": "req1", "request": ["subtype": "can_use_tool", "tool_name": "Bash",
+                "input": ["command": "swift build -c release", "description": "Compiler"],
+                "permission_suggestions": [["type": "addRules", "rules": [["toolName": "Bash", "ruleContent": "swift build:*"]],
+                                            "behavior": "allow", "destination": "localSettings"]]]],
         ] { demo.apply(event) }
         // Le bandeau avec une session qui travaille (+1 autre), puis déplié.
         agents.adoptForPreview(demo)
@@ -345,6 +389,7 @@ enum HubSelfTest {
         hub.preview(screens: [], trusted: false)
         save("radar-autorisation.png")
 
+        MarkdownText.renderingForPNG = true
         // Le panneau de droite (1/4 de la largeur, toute la hauteur) sur les deux écrans.
         let side = SidePanelModel()
         side.tabs = [.agent(demo), .agent(other), .draft(launcher)]
