@@ -203,6 +203,14 @@ enum HubSelfTest {
         let md = MarkdownText.blocks("[humeur:joyeuse] # Titre\n\nDu **gras**.\n- un\n  - deux\n1. premier\n```swift\nlet a = 1\n```\n| a | b |\n> cité")
         check("markdown : bloc de code non fermé (pendant l'écriture) = du code",
               MarkdownText.blocks("Voici :\n```js\nlet a") == [.paragraph("Voici :"), .code(language: "js", text: "let a")])
+        let aligned = MarkdownText.table("| a | b | c |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |")
+        check("tableau : alignement par les « : »", aligned.alignments == [.leading, .center, .trailing])
+        check("tableau juste après un paragraphe (sans ligne vide) = un tableau",
+              MarkdownText.blocks("**Les catégories.** J'en propose 2 :\n| Nom | Exemples |\n| --- | --- |\n| `moteur`, erreur | `a`, `b` |").count == 2)
+        let parsedTable = MarkdownText.table("| Catégorie | Exemples |\n| --- | --- |\n| `engine`, erreur moteur | `a\\|b`, `step_stuck` |\n| client | `auth_failed` |")
+        check("tableau : en-tête, séparateur retiré, | dans le code gardé",
+              parsedTable.header == ["Catégorie", "Exemples"] && parsedTable.rows.count == 2
+              && parsedTable.rows[0] == ["`engine`, erreur moteur", "`a|b`, `step_stuck`"] && parsedTable.rows[1] == ["client", "`auth_failed`"])
         check("markdown : balise d'humeur retirée", MarkdownText.clean("[humeur:joyeuse] Salut") == "Salut")
         check("markdown : titre, paragraphe, listes, code, tableau, citation",
               md == [.heading(1, "Titre"), .paragraph("Du **gras**."), .bullet(indent: 0, marker: "•", text: "un"),
@@ -444,7 +452,7 @@ enum HubSelfTest {
                 ["type": "tool_use", "id": "g", "name": "TaskUpdate", "input": ["taskId": "2", "status": "in_progress"]],
                 ["type": "tool_use", "id": "h", "name": "Bash", "input": ["command": "swift build -c release", "description": "Compiler"]]]]],
             ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "f", "content": "ok"]]]],
-            ["type": "assistant", "message": ["content": [["type": "text", "text": "## Bouton ajouté\nJ'ai glissé un **⧉** au bout de chaque ligne :\n- clic = le chemin copié\n- rien d'autre ne bouge\n\n```swift\nButton(\"⧉\") { Clipboard.copy(repo.path) }\n```"]]]],
+            ["type": "assistant", "message": ["content": [["type": "text", "text": "## Bouton ajouté\nJ'ai glissé un **⧉** au bout de chaque ligne :\n- clic = le chemin copié\n- rien d'autre ne bouge\n\n| Catégorie | D'où vient l'erreur | Exemples |\n| --- | --- | --- |\n| `engine`, erreur moteur | notre production | `production_incident`, `step_stuck` |\n| `syndic`, erreur syndic | l'extranet du syndic | `site_unreachable` |\n\n```swift\nButton(\"⧉\") { Clipboard.copy(repo.path) }\n```"]]]],
             ["type": "control_request", "request_id": "req1", "request": ["subtype": "can_use_tool", "tool_name": "Bash",
                 "input": ["command": "swift build -c release", "description": "Compiler"],
                 "permission_suggestions": [["type": "addRules", "rules": [["toolName": "Bash", "ruleContent": "swift build:*"]],

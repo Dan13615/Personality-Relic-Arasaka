@@ -22,6 +22,41 @@ struct MarkdownText: View {
         text.replacingOccurrences(of: #"\[humeur:[^\]]*\]\s*"#, with: "", options: .regularExpression)
     }
 
+    /// Un tableau Markdown : l'en-tête, puis les lignes ; la ligne « | --- | --- | » est retirée.
+    /// Les « | » échappés (\|) et ceux d'un `code` restent dans la cellule.
+    static func table(_ text: String) -> (header: [String], rows: [[String]], alignments: [HorizontalAlignment]) {
+        func cells(_ line: String) -> [String] {
+            var result: [String] = [], current = "", inCode = false, escaped = false
+            for ch in line.trimmingCharacters(in: .whitespaces) {
+                if escaped { current.append(ch); escaped = false; continue }
+                if ch == "\\" { escaped = true; continue }
+                if ch == "`" { inCode.toggle() }
+                if ch == "|" && !inCode { result.append(current); current = ""; continue }
+                current.append(ch)
+            }
+            result.append(current)
+            // Les « | » du début et de la fin donnent des cellules vides : on les enlève.
+            if result.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { result.removeFirst() }
+            if result.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { result.removeLast() }
+            return result.map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        let lines = text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let isSeparator: (String) -> Bool = { line in
+            let body = line.replacingOccurrences(of: "|", with: "").trimmingCharacters(in: .whitespaces)
+            return !body.isEmpty && body.allSatisfy { "-: ".contains($0) }
+        }
+        guard let first = lines.first else { return ([], [], []) }
+        // L'alignement vient des « : » de la ligne de séparation (:--- gauche, :---: centre, ---: droite).
+        let alignments: [HorizontalAlignment] = lines.dropFirst().first(where: isSeparator).map { line in
+            cells(line).map { cell in
+                let left = cell.hasPrefix(":"), right = cell.hasSuffix(":")
+                return left && right ? .center : right ? .trailing : .leading
+            }
+        } ?? []
+        let rows = lines.dropFirst().filter { !isSeparator($0) }.map(cells)
+        return (cells(first), rows, alignments)
+    }
+
     /// Découpe le texte en blocs, ligne par ligne.
     static func blocks(_ source: String) -> [Block] {
         var blocks: [Block] = []
@@ -131,10 +166,54 @@ struct MarkdownText: View {
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.45)))
         case .table(let text):
-            Text(text).font(Theme.mono(10.5)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-                .padding(6).background(RoundedRectangle(cornerRadius: 6).stroke(Theme.dim.opacity(0.3)))
+            TableView(table: Self.table(text))
         case .rule:
             Rectangle().fill(Theme.dim.opacity(0.4)).frame(height: 1)
         }
+    }
+}
+
+
+/// Un tableau : en-tête en gras sur fond teinté, colonnes alignées, Markdown en ligne dans les
+/// cellules (`code`, **gras**…), et le texte qui revient à la ligne au lieu de déborder.
+struct TableView: View {
+    let table: (header: [String], rows: [[String]], alignments: [HorizontalAlignment])
+
+    var body: some View {
+        let columns = max(table.header.count, table.rows.map(\.count).max() ?? 0)
+        Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+            GridRow {
+                ForEach(0..<columns, id: \.self) { index in
+                    cell(index < table.header.count ? table.header[index] : "", header: true, align: alignment(index))
+                }
+            }
+            .background(Theme.magenta.opacity(0.18))
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { number, row in
+                // Un trait entre les lignes, sur toute la largeur (pas un trait par cellule).
+                Rectangle().fill(Theme.dim.opacity(0.25)).frame(height: 1).gridCellColumns(max(columns, 1))
+                GridRow {
+                    ForEach(0..<columns, id: \.self) { index in
+                        cell(index < row.count ? row[index] : "", header: false, align: alignment(index))
+                    }
+                }
+                .background(number % 2 == 1 ? Color.white.opacity(0.03) : Color.clear)
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.dim.opacity(0.35)))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func alignment(_ index: Int) -> HorizontalAlignment {
+        index < table.alignments.count ? table.alignments[index] : .leading
+    }
+
+    private func cell(_ text: String, header: Bool, align: HorizontalAlignment) -> some View {
+        Text(MessageRow.markdown(text))
+            .multilineTextAlignment(align == .center ? .center : align == .trailing ? .trailing : .leading)
+            .font(Theme.mono(11, header ? .bold : .regular))
+            .foregroundStyle(header ? Theme.text : Theme.text.opacity(0.9))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: Alignment(horizontal: align, vertical: .top))
+            .padding(.horizontal, 7).padding(.vertical, 5)
     }
 }

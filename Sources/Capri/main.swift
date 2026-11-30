@@ -94,6 +94,13 @@ MainActor.assumeIsolated {
     if let index = arguments.firstIndex(of: "--agents-restart-test"), index + 1 < arguments.count {
         AgentRestartTest.run(folder: arguments[index + 1])
     }
+    // `Capri --markdown-scan <transcripts…>` : vérifie le rendu Markdown sur de vrais messages (comptes seulement).
+    if let index = arguments.firstIndex(of: "--markdown-render"), index + 3 < arguments.count {
+        MarkdownScan.render(file: arguments[index + 1], needle: arguments[index + 2], to: arguments[index + 3])
+    }
+    if let index = arguments.firstIndex(of: "--markdown-scan") {
+        MarkdownScan.run(files: Array(arguments[(index + 1)...]))
+    }
     if arguments.contains("--voice-selftest") {
         VoiceSelfTest.run()
     }
