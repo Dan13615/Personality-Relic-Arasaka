@@ -336,9 +336,9 @@ struct ButtonRow: View {
                 ForEach(buttons) { button in
                     Button(action: button.action) {
                         Text(button.title)
-                            .font(Theme.mono(10.5, .semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
+                            .font(Theme.mono(11.5, .semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 28)
                             .foregroundStyle(button.isPrimary ? Theme.background : Theme.magenta)
                             .background(Capsule().fill(button.isPrimary ? Theme.magenta : Color.clear))
                             .overlay(Capsule().stroke(Theme.magenta, lineWidth: 1))

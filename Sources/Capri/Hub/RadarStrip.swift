@@ -303,7 +303,7 @@ final class RadarStripController {
     /// déplie au survol, il passe par-dessus un moment, mais rien ne saute pendant que tu tapes.
     func anchor(for id: CGDirectDisplayID?) -> CGPoint? {
         guard isRunning, let panel, panel.isVisible, id == nil || id == screenID else { return nil }
-        return CGPoint(x: panel.frame.midX, y: panel.frame.maxY - 8 - 28)
+        return CGPoint(x: panel.frame.midX, y: panel.frame.maxY - 8 - 30)
     }
 
     /// Affiche le menu de Capri sous la souris.
@@ -515,15 +515,11 @@ struct RadarStripView: View {
                 separator
                 Text(repo.branchLabel).foregroundStyle(Theme.magenta)
             }
-            Button(action: onMenu) {
-                Text("⋯").font(Theme.mono(12, .bold)).foregroundStyle(Theme.dim).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Le menu de Capri")
+            IconButton("ellipsis.circle", help: "Menu", size: 16, hitSize: 26, action: onMenu)
         }
         .font(Theme.mono(11))
         .lineLimit(1)
-        .padding(.horizontal, 12).frame(height: 28)
+        .padding(.leading, 12).padding(.trailing, 4).frame(height: 30)
         .contentShape(Rectangle())
         .onTapGesture { if hub.trusted { state.expanded.toggle() } }
     }
@@ -576,7 +572,8 @@ struct RadarStripView: View {
             Menu {
                 ForEach(allRepos) { repo in Button("\(repo.name) · \(repo.branchLabel)") { onLaunch(repo) } }
             } label: {
-                Text("＋ Nouvel agent…").font(Theme.mono(11, .bold)).foregroundStyle(Theme.green)
+                Label("Nouvel agent…", systemImage: "plus.circle").font(Theme.mono(12.5, .bold)).foregroundStyle(Theme.green)
+                    .padding(.vertical, 5)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -644,9 +641,7 @@ struct RadarStripView: View {
             .buttonStyle(.plain)
             .help("Nouvelle discussion dans \(repo.path)")
             Spacer(minLength: 0)
-            Button { onRaise(window) } label: { Text("↗").foregroundStyle(Theme.dim) }
-                .buttonStyle(.plain)
-                .help("Mettre la fenêtre VS Code devant")
+            IconButton("arrow.up.forward.app", help: "Ouvrir dans VS Code") { onRaise(window) }
         }
     }
 }
@@ -678,9 +673,7 @@ struct SessionRowView: View {
             .buttonStyle(.plain)
             .help(session.folder)
             if let onRemove, hovering {
-                Button(action: onRemove) { Text("✕").foregroundStyle(Theme.dim) }
-                    .buttonStyle(.plain)
-                    .help("Retirer du hub (la session reste reprenable dans VS Code)")
+                IconButton("xmark.circle", help: "Retirer du hub (la session reste reprenable dans VS Code)", action: onRemove)
             }
         }
         .onHover { hovering = $0 }

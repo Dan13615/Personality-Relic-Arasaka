@@ -19,15 +19,27 @@ struct CopyButton: View {
     var label = "⧉ Copier"
     @State private var copied = false
     var body: some View {
-        Button {
-            Clipboard.copy(MarkdownText.clean(text))
-            copied = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-        } label: {
-            Text(copied ? "✓ Copié" : label).font(Theme.mono(10, .semibold)).foregroundStyle(copied ? Theme.green : Theme.dim)
+        if label == "⧉" {
+            // Icône seule (message, bloc de code) : le bouton commun.
+            IconButton(copied ? "checkmark" : "doc.on.doc", help: copied ? "Copié" : "Copier (Markdown)",
+                       tint: copied ? Theme.green : Theme.dim, size: 14) { copy() }
+        } else {
+            Button { copy() } label: {
+                Label(copied ? "Copié" : label.replacingOccurrences(of: "⧉ ", with: ""), systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .font(Theme.mono(11.5, .semibold)).foregroundStyle(copied ? Theme.green : Theme.dim)
+                    .padding(.horizontal, 8).frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 7).stroke(Theme.dim.opacity(0.4)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Copier (Markdown)")
         }
-        .buttonStyle(.plain)
-        .help("Copier (Markdown)")
+    }
+
+    private func copy() {
+        Clipboard.copy(MarkdownText.clean(text))
+        copied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
     }
 }
 

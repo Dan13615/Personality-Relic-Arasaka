@@ -121,12 +121,12 @@ struct AgentProgressView: View {
             }
             Spacer()
             if !agent.isExternal { modeMenu }
-            iconButton("⤢", help: "Ouvrir dans VS Code", action: onOpenVSCode)
+            IconButton("arrow.up.forward.app", help: "Ouvrir dans VS Code", action: onOpenVSCode)
             if !agent.isExternal {
-                iconButton(">_", help: "Continuer dans le terminal", action: onTerminal)
-                iconButton("🗑", help: "Fermer cet agent (la session reste reprenable)", action: onRemove)
+                IconButton("terminal", help: "Continuer dans le terminal", action: onTerminal)
+                IconButton("trash", help: "Fermer cet agent et le retirer du hub (la session reste reprenable)", action: onRemove)
             }
-            iconButton("✕", help: "Fermer la vue", action: onClose)
+            IconButton("xmark", help: "Masquer le panneau (Échap)", action: onClose)
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
     }
@@ -149,9 +149,10 @@ struct AgentProgressView: View {
                     .menuStyle(.borderlessButton).fixedSize()
                 }
             }
-            .font(Theme.mono(10)).foregroundStyle(Theme.text)
-            .padding(.horizontal, 7).padding(.vertical, 2)
+            .font(Theme.mono(11.5)).foregroundStyle(Theme.text)
+            .padding(.horizontal, 10).frame(minHeight: 28)
             .background(Capsule().stroke(Theme.magenta.opacity(0.5)))
+            .contentShape(Capsule())
             .help("Mode d'autorisation (Maj+Tab pour changer)")
         }
     }
@@ -310,15 +311,16 @@ struct AgentProgressView: View {
                 .onSubmit(send)
             if !agent.isExternal && (agent.light == .working || agent.light == .waiting) {
                 Button(action: onStop) {
-                    Text("■ Stop").font(Theme.mono(11, .bold)).foregroundStyle(AgentLightView.color(.error))
+                    Label("Stop", systemImage: "stop.circle.fill").font(Theme.mono(12.5, .bold))
+                        .foregroundStyle(AgentLightView.color(.error))
+                        .padding(.horizontal, 8).frame(height: 28)
+                        .background(RoundedRectangle(cornerRadius: 7).stroke(AgentLightView.color(.error).opacity(0.6)))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Interrompt le tour en cours (un 2e clic ferme le programme)")
             }
-            Button(action: send) {
-                Text("↩").font(Theme.mono(13, .bold)).foregroundStyle(reply.isEmpty ? Theme.dim : Theme.magenta)
-            }
-            .buttonStyle(.plain)
+            IconButton("arrow.up.circle.fill", help: "Envoyer (↩)", tint: reply.isEmpty ? Theme.dim : Theme.magenta, size: 20, action: send)
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
     }
@@ -330,10 +332,6 @@ struct AgentProgressView: View {
         onSend(text)
     }
 
-    private func iconButton(_ label: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(label).font(Theme.mono(11, .bold)).foregroundStyle(Theme.dim) }
-            .buttonStyle(.plain).help(help)
-    }
 }
 
 /// Une ligne d'outil : icône, nom, cible, +/−, et le détail dépliable (diff ou sortie).

@@ -354,6 +354,9 @@ enum HubSelfTest {
         exit(failed == 0 ? 0 : 1)
     }
 
+    /// Échelle des rendus PNG : 2 (écran Retina du MacBook) par défaut, CAPRI_RENDER_SCALE=1 pour le M27.
+    static var renderScale: CGFloat { CGFloat(Double(ProcessInfo.processInfo.environment["CAPRI_RENDER_SCALE"] ?? "2") ?? 2) }
+
     private static func render(snapshot: GitSnapshot, to directory: String) {
         try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         func fake(_ title: String, _ folders: [String], x: CGFloat) -> RadarWindow {
@@ -382,7 +385,7 @@ enum HubSelfTest {
         func save(_ name: String) {
             let view = RadarStripView(hub: hub, agents: agents, state: state, onRaise: { _ in }, onSize: { _ in })
             let renderer = ImageRenderer(content: view.background(Color(white: 0.25)))
-            renderer.scale = 2
+            renderer.scale = renderScale
             guard let image = renderer.cgImage,
                   let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: directory).appendingPathComponent(name) as CFURL,
                                                                     UTType.png.identifier as CFString, 1, nil) else { return }
@@ -408,7 +411,7 @@ enum HubSelfTest {
         // Le lanceur, la vue d'avancée et les lumières.
         func png<V: View>(_ view: V, _ name: String) {
             let renderer = ImageRenderer(content: view.background(Color(white: 0.25)))
-            renderer.scale = 2
+            renderer.scale = renderScale
             guard let image = renderer.cgImage,
                   let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: directory).appendingPathComponent(name) as CFURL,
                                                                     UTType.png.identifier as CFString, 1, nil) else { return }
@@ -503,7 +506,7 @@ enum HubSelfTest {
         }.padding(12), "agent-lumieres.png")
 
         let renderer = ImageRenderer(content: RadarAlertsView(stack: stack) { _, _ in }.background(Color(white: 0.25)))
-        renderer.scale = 2
+        renderer.scale = renderScale
         if let image = renderer.cgImage,
            let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: directory).appendingPathComponent("radar-alertes.png") as CFURL,
                                                              UTType.png.identifier as CFString, 1, nil) {

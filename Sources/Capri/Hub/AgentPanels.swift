@@ -233,9 +233,7 @@ struct SidePanelView: View {
                     }
                 }
             }
-            Button { actions().hide() } label: { Text("⇥").font(Theme.mono(12, .bold)).foregroundStyle(Theme.dim) }
-                .buttonStyle(.plain)
-                .help("Masquer le panneau (Échap). Les agents continuent.")
+            IconButton("sidebar.right", help: "Masquer le panneau (Échap). Les agents continuent.") { actions().hide() }
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
     }
@@ -255,12 +253,11 @@ struct SidePanelView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Button { actions().closeTab(tab) } label: { Text("✕").foregroundStyle(Theme.dim) }
-                .buttonStyle(.plain)
+            IconButton("xmark", help: "Fermer l'onglet (l'agent continue)", size: 12, hitSize: 24) { actions().closeTab(tab) }
         }
-        .font(Theme.mono(10.5))
+        .font(Theme.mono(11.5))
         .lineLimit(1)
-        .padding(.horizontal, 8).padding(.vertical, 4)
+        .padding(.leading, 10).padding(.trailing, 2).padding(.vertical, 2)
         .background(Capsule().fill(selected ? Theme.magenta.opacity(0.25) : Color.clear))
         .overlay(Capsule().stroke(Theme.magenta.opacity(selected ? 0.8 : 0.3)))
     }

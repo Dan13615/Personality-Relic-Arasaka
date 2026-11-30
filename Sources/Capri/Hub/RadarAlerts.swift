@@ -199,9 +199,7 @@ struct RadarAlertsView: View {
                 Text("CAPRI://\(alert.label)").font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
                 Spacer()
                 Text(alert.time).font(Theme.mono(10)).foregroundStyle(Theme.dim)
-                Button { onAction(alert, nil) } label: { Text("✕").font(Theme.mono(11)).foregroundStyle(Theme.dim) }
-                    .buttonStyle(.plain)
-                    .help("Fermer")
+                IconButton("xmark", help: "Fermer") { onAction(alert, nil) }
             }
             Text(alert.title).font(Theme.mono(12.5, .bold)).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
