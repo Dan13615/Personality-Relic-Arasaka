@@ -1202,6 +1202,12 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         radar.preferenceChanged()
     }
 
+    /// Menu « Personnalité de Capri dans les sessions » (vaut pour les prochains agents).
+    func toggleAgentPersona() {
+        settings.agentPersona.toggle()
+        settings.save()
+    }
+
     /// Menu « Suivre mes sessions Claude » : installe ou retire les hooks (réglage gardé).
     func toggleClaudeHooks() {
         settings.claudeHooks.toggle()

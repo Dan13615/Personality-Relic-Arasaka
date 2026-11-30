@@ -125,6 +125,10 @@ final class CapriMenu: NSObject, NSMenuDelegate {
             screenItem.submenu = screenMenu
             menu.addItem(screenItem)
         }
+        let persona = item("Personnalité de Capri dans les sessions", #selector(toggleAgentPersona))
+        persona.state = controller.settings.agentPersona ? .on : .off
+        persona.toolTip = "Les agents lancés depuis le radar parlent comme Capri (le code reste neutre)"
+        menu.addItem(persona)
         let hooks = item("Suivre mes sessions Claude", #selector(toggleClaudeHooks))
         hooks.state = controller.settings.claudeHooks ? .on : .off
         hooks.toolTip = "Alerte quand une session Claude Code (VS Code, terminal…) a fini ou attend ta permission"
@@ -309,6 +313,7 @@ final class CapriMenu: NSObject, NSMenuDelegate {
     @objc private func toggleCalm() { controller.toggleCalm() }
     @objc private func toggleRadar() { controller.toggleRadar() }
     @objc private func toggleClaudeHooks() { controller.toggleClaudeHooks() }
+    @objc private func toggleAgentPersona() { controller.toggleAgentPersona() }
     @objc private func chooseRadarScreen(_ sender: NSMenuItem) {
         if let name = sender.representedObject as? String { controller.setRadarScreen(name) }
     }

@@ -168,6 +168,8 @@ final class AgentRunner: ObservableObject, Identifiable {
     private var pendingRequests: [String: (requestID: String, input: [String: Any], suggestions: [[String: Any]])] = [:]
     /// Le mode d'autorisation en cours (modifiable pendant la session, comme Maj+Tab dans l'extension).
     @Published private(set) var mode: String
+    /// La personnalité de Capri dans cette session (menu « Personnalité de Capri dans les sessions »).
+    var usePersona = true
     private var toolNames: [String: String] = [:]          // tool_use_id → nom
     private var taskIDsByToolUse: [String: String] = [:]   // tool_use_id de TaskCreate → sujet
     private var stderrTail = ""
@@ -219,8 +221,28 @@ final class AgentRunner: ObservableObject, Identifiable {
     }
 
     /// Le contexte ajouté au prompt système : où il travaille.
-    static func context(folder: String, repo: GitRepoInfo?, changedFiles: [String]) -> String {
-        var lines = ["Contexte fourni par Capri (le compagnon de bureau de Daniil), qui t'a lancé depuis son radar :"]
+    /// Sa personnalité (Persona/capri.md, relue à chaque lancement, comme pour sa bulle) et
+    /// comment l'adapter à une session de code. Ajoutée AVANT le contexte du dépôt.
+    nonisolated static func personaBlock() -> String? {
+        guard let persona = Persona.fileURL.flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) else { return nil }
+        return """
+        \(persona)
+
+        ## Dans cette session de code
+        Tu parles à Daniil avec la voix et le caractère de Capri, mais tu travailles comme un agent
+        Claude Code complet : même rigueur, mêmes outils, mêmes comptes rendus. Tes réponses ont la
+        longueur que la tâche demande, et le Markdown est bienvenu. Pas de balise [humeur:…] ici :
+        il n'y a pas d'avatar. Tout ce que tu écris DANS le dépôt (code, commentaires, messages de
+        commit, textes de PR, documentation) reste neutre et suit les conventions du projet. Pour
+        tout ce qui est sérieux (erreur, risque de perte de données, sécurité), tu laisses tomber le
+        personnage et tu es claire et directe.
+        """
+    }
+
+    static func context(folder: String, repo: GitRepoInfo?, changedFiles: [String], persona: Bool = false) -> String {
+        var lines: [String] = []
+        if persona, let block = personaBlock() { lines += [block, ""] }
+        lines.append("Contexte fourni par Capri (le compagnon de bureau de Daniil), qui t'a lancé depuis son radar :")
         if let repo {
             lines.append("- Dépôt : \(repo.name), branche \(repo.branchLabel), dossier \(repo.path)")
             switch repo.kind {
@@ -246,11 +268,11 @@ final class AgentRunner: ObservableObject, Identifiable {
 
     func start(prompt: String, executable: URL, mcpConfig: String?, forkFrom: String? = nil) {
         append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: prompt))
-        let folder = self.folder, repo = self.repo
+        let folder = self.folder, repo = self.repo, persona = usePersona
         DispatchQueue.global(qos: .userInitiated).async {
             let changed = (Git.run(["status", "--porcelain"], in: folder) ?? "")
                 .split(separator: "\n").map { String($0.dropFirst(3)) }
-            let context = Self.context(folder: folder, repo: repo, changedFiles: changed)
+            let context = Self.context(folder: folder, repo: repo, changedFiles: changed, persona: persona)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     let worktree = self.options.newWorktree ? Self.worktreeName(for: self.title) : nil
@@ -268,7 +290,7 @@ final class AgentRunner: ObservableObject, Identifiable {
         append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: prompt))
         if process?.isRunning != true {
             guard let sessionID else { fail("Session introuvable : impossible de reprendre."); return }
-            let context = Self.context(folder: folder, repo: repo, changedFiles: [])
+            let context = Self.context(folder: folder, repo: repo, changedFiles: [], persona: usePersona)
             var current = options
             current.mode = mode
             launch(executable: executable, arguments: Self.arguments(options: current, title: title, context: context,

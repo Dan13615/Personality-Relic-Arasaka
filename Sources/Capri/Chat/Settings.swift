@@ -56,6 +56,8 @@ struct CapriSettings: Codable {
     var agentOptions = AgentOptions()
     /// L'écran du bandeau : "" = celui où je travaille, sinon le nom d'un écran.
     var radarScreen: String = ""
+    /// Les agents du radar parlent avec la personnalité de Capri (Persona/capri.md).
+    var agentPersona: Bool = true
 
     // Lecture tolérante : un réglage absent du fichier garde sa valeur par défaut.
     init() {}
@@ -88,6 +90,7 @@ struct CapriSettings: Codable {
         // Ancien défaut « Normal » (default) → « Comme Claude Code » (le mode de tes réglages).
         if agentOptions.mode == "default" { agentOptions.mode = "" }
         radarScreen = try c.decodeIfPresent(String.self, forKey: .radarScreen) ?? d.radarScreen
+        agentPersona = try c.decodeIfPresent(Bool.self, forKey: .agentPersona) ?? d.agentPersona
     }
 
     // MARK: Fichiers

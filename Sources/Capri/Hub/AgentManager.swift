@@ -49,6 +49,7 @@ final class AgentManager: ObservableObject {
         // « Comme dans VS Code » : le mode de tes sessions de l'extension (auto, default…).
         if options.mode.isEmpty { options.mode = AgentModes.resolveDefault() }
         let agent = AgentRunner(folder: folder, repo: repo, options: options, title: AgentRunner.title(from: prompt))
+        agent.usePersona = settings().agentPersona
         guard let executable else {
             agents.insert(agent, at: 0)
             agent.apply(["type": "result", "is_error": true, "result": "claude introuvable", "duration_ms": 0.0])
@@ -164,6 +165,7 @@ final class AgentManager: ObservableObject {
         var options = AgentOptions()
         options.mode = AgentModes.resolveDefault()
         let agent = AgentRunner(folder: viewer.folder, repo: viewer.repo, options: options, title: viewer.title)
+        agent.usePersona = settings().agentPersona
         agent.seed(entries: viewer.entries + [AgentEntry(id: UUID().uuidString, kind: .notice,
                                                          text: "↳ Suite dans Capri (copie de la session \(viewer.hostLabel ?? ""))")],
                    tasks: viewer.tasks)
