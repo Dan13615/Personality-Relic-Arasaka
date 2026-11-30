@@ -126,6 +126,7 @@ final class SidePanelController {
     // MARK: Fenêtre
 
     func show(key: Bool) {
+        log.notice("Panneau de droite : ouvert (\(self.model.tabs.count) onglet(s))")
         if panel.contentView == nil {
             panel.contentView = NSHostingView(rootView: SidePanelView(model: model, actions: { [weak self] in self?.actions ?? SideActions() }))
         }
@@ -136,6 +137,7 @@ final class SidePanelController {
 
     /// ✕ ou Échap : on cache. Les agents continuent, leur lumière reste dans le bandeau.
     func hide() {
+        if panel.isVisible { log.notice("Panneau de droite : masqué") }
         panel.orderOut(nil)
         updateViewed()
     }

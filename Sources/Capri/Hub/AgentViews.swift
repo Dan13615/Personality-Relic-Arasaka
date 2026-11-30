@@ -120,8 +120,10 @@ struct AgentProgressView: View {
             }
             Spacer()
             iconButton("⤢", help: "Ouvrir dans VS Code", action: onOpenVSCode)
-            iconButton(">_", help: "Continuer dans le terminal", action: onTerminal)
-            iconButton("🗑", help: "Fermer cet agent (la session reste reprenable)", action: onRemove)
+            if !agent.isExternal {
+                iconButton(">_", help: "Continuer dans le terminal", action: onTerminal)
+                iconButton("🗑", help: "Fermer cet agent (la session reste reprenable)", action: onRemove)
+            }
             iconButton("✕", help: "Fermer la vue", action: onClose)
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
@@ -129,6 +131,7 @@ struct AgentProgressView: View {
 
     private var subtitle: String {
         var parts: [String] = []
+        if let host = agent.hostLabel { parts.append("session " + host) }
         if let repo = agent.repo { parts.append("\(repo.name) · \(repo.branchLabel)") }
         if agent.workingDirectory != agent.folder { parts.append("worktree " + (agent.workingDirectory as NSString).lastPathComponent) }
         parts.append(AgentOptions.modes.first { $0.value == agent.options.mode }?.label ?? agent.options.mode)
@@ -214,15 +217,33 @@ struct AgentProgressView: View {
         }
     }
 
-    private var bottomBar: some View {
+    /// Session externe : lecture seule tant qu'elle tourne ; au repos, « Continuer ici » (une copie).
+    @ViewBuilder private var bottomBar: some View {
+        if agent.isExternal && !agent.externalIdle {
+            HStack(spacing: 8) {
+                AgentLightView(light: agent.light)
+                Text("En cours dans \(agent.hostLabel ?? "une autre app") · lecture seule")
+                    .font(Theme.mono(11)).foregroundStyle(Theme.dim)
+                Spacer()
+                Button(action: onOpenVSCode) { Text("Ouvrir ↗").font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta) }
+                    .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+        } else {
+            replyBar
+        }
+    }
+
+    private var replyBar: some View {
         HStack(spacing: 8) {
-            TextField(agent.isRunning ? "Répondre à l'agent…" : "Relancer la session…", text: $reply, axis: .vertical)
+            TextField(agent.isExternal ? "Continuer ici (une copie de la session)…" : agent.isRunning ? "Répondre à l'agent…" : "Relancer la session…",
+                      text: $reply, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(Theme.mono(12))
                 .foregroundStyle(Theme.text)
                 .lineLimit(1...4)
                 .onSubmit(send)
-            if agent.light == .working || agent.light == .waiting {
+            if !agent.isExternal && (agent.light == .working || agent.light == .waiting) {
                 Button(action: onStop) {
                     Text("■ Stop").font(Theme.mono(11, .bold)).foregroundStyle(AgentLightView.color(.error))
                 }

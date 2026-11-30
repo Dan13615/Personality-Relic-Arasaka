@@ -132,6 +132,13 @@ final class AgentRunner: ObservableObject, Identifiable {
     let options: AgentOptions
     @Published var title: String
     @Published private(set) var light: AgentLight = .working
+    /// Une session NON lancée par Capri (VS Code, terminal), affichée en lecture seule depuis son
+    /// transcript : le nom de l'app qui l'héberge (« Visual Studio Code », « Terminal »…). `nil` = agent de Capri.
+    var hostLabel: String?
+    /// Pour une session externe : son identifiant (pour « Continuer ici »), et si elle est au repos.
+    var externalSessionID: String?
+    @Published var externalIdle = true
+    var isExternal: Bool { hostLabel != nil }
     @Published private(set) var entries: [AgentEntry] = []
     @Published private(set) var tasks: [AgentTask] = []
     @Published private(set) var sessionID: String?
@@ -182,7 +189,7 @@ final class AgentRunner: ObservableObject, Identifiable {
     /// Les arguments de `claude`. Différences avec le cerveau de Capri : ici on garde TES réglages,
     /// les CLAUDE.md du projet et le prompt système normal de Claude Code (c'est un agent de code).
     static func arguments(options: AgentOptions, title: String, context: String, mcpConfig: String?,
-                          worktreeName: String?, resume: String?) -> [String] {
+                          worktreeName: String?, resume: String?, fork: Bool = false) -> [String] {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     "--include-partial-messages", "--name", title, "--append-system-prompt", context,
                     // Pas de « Co-Authored-By: Claude » dans ses commits (ancien et nouveau nom du réglage).
@@ -196,6 +203,9 @@ final class AgentRunner: ObservableObject, Identifiable {
         }
         if let worktreeName { args += ["--worktree", worktreeName] }
         if let resume { args += ["--resume", resume] }
+        // « Continuer ici » une session de VS Code : on part d'une COPIE (fork), pour ne jamais écrire
+        // dans la session que VS Code a encore ouverte.
+        if fork { args += ["--fork-session"] }
         return args
     }
 
@@ -225,7 +235,7 @@ final class AgentRunner: ObservableObject, Identifiable {
 
     // MARK: Lancement et relance
 
-    func start(prompt: String, executable: URL, mcpConfig: String?) {
+    func start(prompt: String, executable: URL, mcpConfig: String?, forkFrom: String? = nil) {
         append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: prompt))
         let folder = self.folder, repo = self.repo
         DispatchQueue.global(qos: .userInitiated).async {
@@ -236,7 +246,8 @@ final class AgentRunner: ObservableObject, Identifiable {
                 MainActor.assumeIsolated {
                     let worktree = self.options.newWorktree ? Self.worktreeName(for: self.title) : nil
                     self.launch(executable: executable, arguments: Self.arguments(options: self.options, title: self.title, context: context,
-                                                                                  mcpConfig: mcpConfig, worktreeName: worktree, resume: nil))
+                                                                                  mcpConfig: mcpConfig, worktreeName: worktree,
+                                                                                  resume: forkFrom, fork: forkFrom != nil))
                     self.write(prompt)
                 }
             }
@@ -351,6 +362,54 @@ final class AgentRunner: ObservableObject, Identifiable {
     private func fail(_ message: String) {
         append(AgentEntry(id: UUID().uuidString, kind: .error, text: message))
         light = .error
+    }
+
+    // MARK: Sessions externes (transcript)
+
+    /// La lumière d'une session externe vient de `claude agents --json`, pas du transcript.
+    func setExternalLight(_ newLight: AgentLight) {
+        if light != newLight { light = newLight }
+    }
+
+    /// Reprend l'historique d'une autre vue (« Continuer ici » : la suite garde le début sous les yeux).
+    func seed(entries: [AgentEntry], tasks: [AgentTask]) {
+        self.entries = entries
+        self.tasks = tasks
+    }
+
+    /// Une ligne du transcript JSONL d'une session (format interne de Claude Code : on ne lit que
+    /// ce qu'on sait afficher, le reste est ignoré).
+    func applyTranscript(_ line: [String: Any]) {
+        let parent: String? = (line["isSidechain"] as? Bool ?? false) ? "sous-agent" : nil
+        switch line["type"] as? String {
+        case "ai-title":
+            if let newTitle = line["aiTitle"] as? String, !newTitle.isEmpty { title = newTitle }
+        case "user":
+            if line["isMeta"] as? Bool == true { return }
+            let content = (line["message"] as? [String: Any])?["content"]
+            var texts: [String] = []
+            if let text = content as? String { texts = [text] }
+            for block in content as? [[String: Any]] ?? [] {
+                switch block["type"] as? String {
+                case "text": texts.append(block["text"] as? String ?? "")
+                case "tool_result":
+                    finishTool(id: block["tool_use_id"] as? String ?? "", output: Self.text(of: block["content"]),
+                               isError: block["is_error"] as? Bool ?? false)
+                default: break
+                }
+            }
+            // Les blocs « techniques » (<ide_opened_file>, <system-reminder>…) ne sont pas ton prompt.
+            let prompt = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && !$0.hasPrefix("<") }.joined(separator: "\n\n")
+            if !prompt.isEmpty, parent == nil { append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: prompt)) }
+        case "assistant":
+            var event = line
+            event["parent_tool_use_id"] = parent
+            event.removeValue(forKey: "session_id")
+            apply(event)
+        default:
+            break
+        }
     }
 
     // MARK: Lecture du flux

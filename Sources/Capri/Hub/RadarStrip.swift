@@ -235,9 +235,18 @@ final class RadarStripController {
         let panel = RadarPanel()
         let view = RadarStripView(hub: hub, agents: agents, state: state,
                                   onRaise: { [weak self] window in self?.hub.raise(window) },
-                                  onLaunch: { [weak self] repo in self?.onLaunch(repo) },
-                                  onOpenAgent: { [weak self] agent in self?.onOpenAgent(agent) },
-                                  onExternal: { [weak self] session in self?.onExternal(session) },
+                                  onLaunch: { [weak self] repo in
+                                      log.notice("Encart : clic sur le dépôt \(repo.name, privacy: .public)")
+                                      self?.onLaunch(repo)
+                                  },
+                                  onOpenAgent: { [weak self] agent in
+                                      log.notice("Encart : clic sur l'agent \(agent.title, privacy: .public)")
+                                      self?.onOpenAgent(agent)
+                                  },
+                                  onExternal: { [weak self] session in
+                                      log.notice("Encart : clic sur la session \(session.name, privacy: .public)")
+                                      self?.onExternal(session)
+                                  },
                                   onSize: { [weak self] size in self?.contentSized(size) },
                                   onCapri: { [weak self] in self?.state.expanded.toggle(); self?.onCapri() },
                                   onMenu: { [weak self] in self?.popUpMenu(at: nil, in: nil) },

@@ -149,6 +149,27 @@ enum HubSelfTest {
         check("écran du bandeau : nom inconnu → celui où je travaille, sinon le principal",
               RadarStripController.chooseScreen(preferred: "Écran débranché", frontmost: nil, screens: screens) === screens.first!)
 
+        // Sessions externes : lecture du transcript (format interne de Claude Code).
+        let viewer = AgentRunner(folder: folder, repo: nil, options: AgentOptions(), title: "ped-7d")
+        viewer.hostLabel = "Visual Studio Code"
+        for line: [String: Any] in [
+            ["type": "user", "message": ["content": [["type": "text", "text": "<ide_opened_file>x</ide_opened_file>"], ["type": "text", "text": "Corrige le test"]]]],
+            ["type": "ai-title", "aiTitle": "Corriger le test de connexion"],
+            ["type": "assistant", "message": ["content": [["type": "text", "text": "Je lance les tests."]]]],
+            ["type": "assistant", "message": ["content": [["type": "tool_use", "id": "x1", "name": "Bash", "input": ["command": "npm test"]]]]],
+            ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "x1", "content": "1 passing"]]]],
+            ["type": "assistant", "isSidechain": true, "message": ["content": [["type": "tool_use", "id": "x2", "name": "Read", "input": ["file_path": folder + "/a.ts"]]]]],
+            ["type": "data-flow-records", "records": []],
+            ["type": "user", "isMeta": true, "message": ["content": "caché"]],
+        ] { viewer.applyTranscript(line) }
+        check("transcript : prompt sans les blocs techniques", viewer.entries.first?.kind == .prompt && viewer.entries.first?.text == "Corrige le test")
+        check("transcript : titre IA", viewer.title == "Corriger le test de connexion")
+        check("transcript : outil avec sortie", viewer.entries.first { $0.tool == "Bash" }?.detail.contains("1 passing") == true)
+        check("transcript : sous-agent indenté, lignes inconnues ignorées",
+              viewer.entries.first { $0.tool == "Read" }?.parent == "sous-agent" && viewer.entries.count == 4)
+        let forked = AgentRunner.arguments(options: AgentOptions(), title: "T", context: "C", mcpConfig: nil, worktreeName: nil, resume: "abc", fork: true)
+        check("Continuer ici : --resume + --fork-session", forked.contains("--fork-session") && forked.contains("abc"))
+
         print("\n── Verrous IDE (~/.claude/ide, sans le jeton)")
         let locks = IDELock.readAll()
         if locks.isEmpty { print("  (aucun : VS Code fermé, ou extension Claude Code absente)") }

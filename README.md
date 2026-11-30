@@ -479,7 +479,12 @@ prioritaire. Quitter Capri avec un agent au travail demande confirmation (la ses
 reprenable).
 
 Les sessions Claude que Capri n'a pas lancées (chats VS Code, terminal) ont aussi leur lumière,
-d'après `claude agents --json` et les hooks ; un clic met leur fenêtre devant.
+d'après `claude agents --json` et les hooks. Un clic ouvre leur conversation EN DIRECT dans le panneau
+de droite (lue dans leur transcript, `~/.claude/projects/…/<session>.jsonl`), avec le même rendu
+que tes agents, en lecture seule (« session Visual Studio Code », « session Terminal »…) et « Ouvrir ↗ »
+pour leur fenêtre. Quand la session est au repos, le champ du bas devient « Continuer ici » : Capri
+lance un agent sur une COPIE de la session (`--resume <id> --fork-session`), sans jamais écrire dans
+celle que VS Code a ouverte.
 
 **Autorisation d'Accessibilité.** Pour lire le titre et la position des fenêtres de VS Code (et
 les mettre devant), macOS exige l'autorisation d'Accessibilité. Capri la demande une seule fois,

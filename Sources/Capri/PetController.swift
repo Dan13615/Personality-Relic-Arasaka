@@ -873,6 +873,27 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             sidePanel.remove(agent: agent)
             agentManager.remove(agent)
             send(["ok": true])
+        case "debug-side":
+            // Test : l'état du panneau de droite (onglets, cadre, écran).
+            send(["visible": sidePanel.isVisible, "frame": NSStringFromRect(sidePanel.frame),
+                  "screen": radar.screen?.localizedName ?? "?", "strip": radar.screen.map { NSStringFromRect($0.visibleFrame) } ?? "?",
+                  "tabs": sidePanel.model.tabs.map { tab -> String in
+                      switch tab {
+                      case .agent(let a): return "\(a.isExternal ? "externe" : "agent"): \(a.title) [\(a.light)] \(a.entries.count) lignes"
+                      case .draft(let d): return "brouillon: \(d.folder)"
+                      }
+                  },
+                  "externals": agentManager.externals.map { "\($0.name) \($0.status) \($0.sessionID)" }])
+        case "debug-open-external":
+            // Test : ouvrir une session externe dans le panneau, comme un clic dans l'encart.
+            guard let id = request["session"] as? String, let session = agentManager.externals.first(where: { $0.sessionID == id }) else {
+                send(["ok": false]); return
+            }
+            openExternal(session)
+            send(["ok": sidePanel.isVisible])
+        case "debug-side-hide":
+            sidePanel.hide()
+            send(["ok": true])
         case "debug-alert":
             // Test : une fausse alerte d'agenda (rien n'est créé dans ton agenda), par le vrai chemin.
             let minutes = request["minutes"] as? Double ?? 5
@@ -1208,15 +1229,35 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         sidePanel.screen = { [weak self] in self?.radar.screen ?? NSScreen.withMouse }
         sidePanel.actions = SideActions(
             launch: { [weak self] draft in self?.launch(draft) },
-            send: { [weak self] agent, text in self?.agentManager.send(text, to: agent) },
+            send: { [weak self] agent, text in
+                guard let self else { return }
+                if agent.isExternal {
+                    // « Continuer ici » : une copie de la session, dans un nouvel onglet.
+                    if let copy = self.agentManager.continueHere(agent, prompt: text) { self.sidePanel.open(copy) }
+                } else {
+                    self.agentManager.send(text, to: agent)
+                }
+            },
             stop: { agent in agent.stop() },
-            openVSCode: { [weak self] agent in self?.openInVSCode(agent.workingDirectory) },
+            openVSCode: { [weak self] agent in
+                guard let self else { return }
+                if agent.isExternal, self.hub.window(containing: agent.folder) == nil,
+                   let session = self.agentManager.externals.first(where: { $0.sessionID == agent.externalSessionID }),
+                   let app = ProcessTree.hostApplication(of: session.pid) {
+                    app.activate()   // une session de terminal (ou de l'app Claude) : on active son app
+                } else {
+                    self.openInVSCode(agent.workingDirectory)
+                }
+            },
             terminal: { [weak self] agent in self?.continueInTerminal(agent) },
             remove: { [weak self] agent in
                 self?.sidePanel.remove(agent: agent)
                 self?.agentManager.remove(agent)
             },
-            closeTab: { [weak self] tab in self?.sidePanel.close(tab) },
+            closeTab: { [weak self] tab in
+                self?.sidePanel.close(tab)
+                if case .agent(let agent) = tab, agent.isExternal { self?.agentManager.closeViewer(agent) }
+            },
             hide: { [weak self] in self?.sidePanel.hide() })
         // On cherche le `claude` le plus récent en arrière-plan (chaque `--version` prend un instant).
         let current = settings
@@ -1326,8 +1367,16 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         sidePanel.open(agent)
     }
 
+    /// Une session VS Code ou terminal : sa conversation en direct dans le panneau de droite
+    /// (lecture seule, depuis son transcript). Sans transcript lisible : on met sa fenêtre devant.
     private func openExternal(_ session: ExternalSession) {
         agentManager.markSeen(session)
+        if let viewer = agentManager.viewer(for: session) {
+            log.notice("Panneau : session externe \(session.name, privacy: .public)")
+            sidePanel.open(viewer)
+            return
+        }
+        log.notice("Panneau : pas de transcript pour \(session.sessionID, privacy: .public), on met sa fenêtre devant")
         if let window = hub.window(containing: session.cwd) {
             hub.windowWatcher.raise(window)
         } else if let app = ProcessTree.hostApplication(of: session.pid) {
