@@ -72,6 +72,59 @@ enum HubSelfTest {
         check("extrait : une ligne, 200 caractères max",
               ClaudeSessionAlerts.excerpt("Ligne 1\n\n```swift\nlet x = 1\n```\n" + String(repeating: "a", count: 300)).count == 201)
 
+        // Agents : titre, arguments, interdits durs, lecture du flux stream-json.
+        check("titre : premiers mots du prompt", AgentRunner.title(from: "corrige le bug du radar quand l'écran se réveille puis teste") == "Corrige le bug du radar quand…")
+        check("titre : prompt vide → Agent", AgentRunner.title(from: "   ") == "Agent")
+        var options = AgentOptions()
+        options.model = "opus"; options.effort = "high"; options.mode = "acceptEdits"
+        let args = AgentRunner.arguments(options: options, title: "T", context: "C", mcpConfig: "{}", worktreeName: "wt", resume: nil)
+        func value(_ flag: String) -> String? { args.firstIndex(of: flag).map { args[$0 + 1] } }
+        check("arguments : modèle, effort, mode, worktree",
+              value("--model") == "opus" && value("--effort") == "high" && value("--permission-mode") == "acceptEdits" && value("--worktree") == "wt")
+        check("arguments : relais d'autorisation + pas de Co-Authored-By",
+              value("--permission-prompt-tool") == "mcp__capri_agent__approve" && (value("--settings") ?? "").contains("includeCoAuthoredBy"))
+        check("arguments : ni --setting-sources ni persona", !args.contains("--setting-sources") && !args.contains("--system-prompt"))
+        let byDefault = AgentRunner.arguments(options: AgentOptions(), title: "T", context: "C", mcpConfig: nil, worktreeName: nil, resume: "abc")
+        check("arguments : modèle par défaut = pas de --model, reprise = --resume",
+              !byDefault.contains("--model") && !byDefault.contains("--effort") && byDefault.contains("--resume"))
+        check("versions : 2.1.99 < 2.1.332", ClaudeVersions.compare("2.1.99", "2.1.332") && !ClaudeVersions.compare("2.1.332", "2.1.278"))
+        let folder = home + "/Project/demo"
+        check("interdit : sudo", AgentGate.hardBan(tool: "Bash", input: ["command": "sudo rm -rf /"], folder: folder) != nil)
+        check("interdit : .env", AgentGate.hardBan(tool: "Read", input: ["file_path": folder + "/.env"], folder: folder) != nil)
+        check("permis : .env.example", AgentGate.hardBan(tool: "Read", input: ["file_path": folder + "/.env.example"], folder: folder) == nil)
+        check("interdit : fichier hors du dossier", AgentGate.hardBan(tool: "Edit", input: ["file_path": home + "/Project/autre/a.swift"], folder: folder) != nil)
+        check("interdit : cat ~/.ssh/id_ed25519", AgentGate.hardBan(tool: "Bash", input: ["command": "cat ~/.ssh/id_ed25519"], folder: folder) != nil)
+        check("interdit : commande vers un autre projet", AgentGate.hardBan(tool: "Bash", input: ["command": "ls ~/Project/autre"], folder: folder) != nil)
+        check("permis : git status, fichier du dossier", AgentGate.hardBan(tool: "Bash", input: ["command": "git status && swift build"], folder: folder) == nil
+              && AgentGate.hardBan(tool: "Edit", input: ["file_path": folder + "/Sources/a.swift"], folder: folder) == nil)
+        check("« Toujours » Bash = deux premiers mots", AgentGate.alwaysKey(tool: "Bash", input: ["command": "swift build -c release"]) == "Bash:swift build")
+
+        let runner = AgentRunner(folder: folder, repo: nil, options: AgentOptions(), title: "Test")
+        let fixtures: [[String: Any]] = [
+            ["type": "system", "subtype": "init", "session_id": "s1", "cwd": folder],
+            ["type": "system", "subtype": "session_title_changed", "title": "Titre du CLI", "session_id": "s1"],
+            ["type": "stream_event", "event": ["type": "content_block_start", "content_block": ["type": "text"]]],
+            ["type": "stream_event", "event": ["type": "content_block_delta", "delta": ["type": "text_delta", "text": "Je "]]],
+            ["type": "stream_event", "event": ["type": "content_block_delta", "delta": ["type": "text_delta", "text": "regarde."]]],
+            ["type": "assistant", "message": ["content": [["type": "text", "text": "Je regarde."],
+                ["type": "tool_use", "id": "t1", "name": "TaskCreate", "input": ["subject": "Lire le code"]],
+                ["type": "tool_use", "id": "t2", "name": "Edit", "input": ["file_path": folder + "/a.swift", "old_string": "a\nb", "new_string": "c"]],
+                ["type": "tool_use", "id": "t3", "name": "Bash", "input": ["command": "swift build", "description": "Compile"]]]]],
+            ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "t1", "content": "Task #1 created successfully: Lire le code"],
+                ["type": "tool_result", "tool_use_id": "t2", "content": "ok"],
+                ["type": "tool_result", "tool_use_id": "t3", "content": "Build complete!", "is_error": false]]]],
+            ["type": "assistant", "message": ["content": [["type": "tool_use", "id": "t4", "name": "TaskUpdate", "input": ["taskId": "1", "status": "completed"]]]]],
+            ["type": "result", "subtype": "success", "result": "Fini.", "duration_ms": 4200.0, "total_cost_usd": 0.05],
+        ]
+        for event in fixtures { runner.apply(event) }
+        check("flux : session et titre du CLI", runner.sessionID == "s1" && runner.title == "Titre du CLI")
+        check("flux : texte reçu par morceaux puis complet", runner.entries.contains { $0.kind == .text && $0.text == "Je regarde." && $0.state == .done })
+        let edit = runner.entries.first { $0.tool == "Edit" }
+        check("flux : Edit avec +1 −2 et diff", edit?.added == 1 && edit?.removed == 2 && edit?.target == "a.swift" && edit?.state == .done)
+        check("flux : Bash avec commande et sortie", runner.entries.first { $0.tool == "Bash" }?.detail.contains("Build complete!") == true)
+        check("flux : tâche créée puis cochée", runner.tasks == [AgentTask(id: "1", subject: "Lire le code", status: "completed")])
+        check("flux : résultat et lumière verte", runner.entries.last?.kind == .result && runner.light == .finished)
+
         print("\n── Verrous IDE (~/.claude/ide, sans le jeton)")
         let locks = IDELock.readAll()
         if locks.isEmpty { print("  (aucun : VS Code fermé, ou extension Claude Code absente)") }
@@ -167,11 +220,12 @@ enum HubSelfTest {
             fake("main.py - talent-engine - ~/Project/2026-equipe-04-wt/talent-engine", [project + "/2026-equipe-04-wt/talent-engine"], x: 900),
         ]
         let hub = Hub()
+        let agents = AgentManager { CapriSettings() }
         let state = RadarStripState(screenID: 1)
         state.isPrimary = true
         hub.preview(screens: [RadarScreen(id: 1, windows: windows)], trusted: true)
         func save(_ name: String) {
-            let view = RadarStripView(hub: hub, state: state, onRaise: { _ in }, onSize: { _ in })
+            let view = RadarStripView(hub: hub, agents: agents, state: state, onRaise: { _ in }, onSize: { _ in })
             let renderer = ImageRenderer(content: view.background(Color(white: 0.25)))
             renderer.scale = 2
             guard let image = renderer.cgImage,
@@ -202,6 +256,54 @@ enum HubSelfTest {
             RadarAlert(label: "réponse", title: "Capri a répondu", text: "C'est noté, Daniil ! À 11 h 05 je te le rappelle.",
                        time: "14:30", actions: [.init(title: "Ouvrir", isPrimary: true) {}]),
         ]
+        // Le lanceur, la vue d'avancée et les lumières.
+        func png<V: View>(_ view: V, _ name: String) {
+            let renderer = ImageRenderer(content: view.background(Color(white: 0.25)))
+            renderer.scale = 2
+            guard let image = renderer.cgImage,
+                  let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: directory).appendingPathComponent(name) as CFURL,
+                                                                    UTType.png.identifier as CFString, 1, nil) else { return }
+            CGImageDestinationAddImage(destination, image, nil)
+            CGImageDestinationFinalize(destination)
+            print("  → \(directory)/\(name)")
+        }
+        let capriRepo = snapshot.repo(at: project + "/Capri")
+        let launcher = LauncherModel(folder: project + "/Capri", repo: capriRepo,
+                                     options: AgentOptions(model: "sonnet", effort: "high", mode: "default", newWorktree: false),
+                                     models: [ClaudeModelInfo(value: "sonnet", displayName: "Sonnet", description: "", efforts: ["low", "medium", "high"]),
+                                              ClaudeModelInfo(value: "haiku", displayName: "Haiku", description: "", efforts: [])],
+                                     busyWarning: "Un agent de Capri travaille déjà ici : coche « Nouveau worktree » pour l'isoler.")
+        launcher.prompt = "Ajoute un bouton « Copier le chemin » dans la ligne d'un dépôt du radar, puis lance les tests."
+        png(AnchoredBubble(layout: { let l = BubbleLayout(); l.tail = BubbleTail(edge: .top, position: 230); return l }(),
+                           content: LauncherView(model: launcher, rendering: true)), "agent-lanceur.png")
+        let demo = AgentRunner(folder: project + "/Capri", repo: capriRepo, options: AgentOptions(model: "sonnet"), title: "Bouton copier le chemin")
+        let file = project + "/Capri/Sources/Capri/Hub/RadarStrip.swift"
+        for event: [String: Any] in [
+            ["type": "system", "subtype": "init", "session_id": "demo", "cwd": project + "/Capri"],
+            ["type": "assistant", "message": ["content": [["type": "text", "text": "Je regarde comment sont dessinées les lignes du radar."],
+                ["type": "tool_use", "id": "a", "name": "TaskCreate", "input": ["subject": "Ajouter le bouton dans row()"]],
+                ["type": "tool_use", "id": "b", "name": "TaskCreate", "input": ["subject": "Compiler et lancer les tests"]],
+                ["type": "tool_use", "id": "c", "name": "Grep", "input": ["pattern": "func row", "path": project + "/Capri/Sources"]],
+                ["type": "tool_use", "id": "d", "name": "Read", "input": ["file_path": file]]]]],
+            ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "a", "content": "Task #1 created"],
+                ["type": "tool_result", "tool_use_id": "b", "content": "Task #2 created"],
+                ["type": "tool_result", "tool_use_id": "c", "content": "1 match"], ["type": "tool_result", "tool_use_id": "d", "content": "…"]]]],
+            ["type": "assistant", "message": ["content": [["type": "tool_use", "id": "e", "name": "TaskUpdate", "input": ["taskId": "1", "status": "completed"]],
+                ["type": "tool_use", "id": "f", "name": "Edit", "input": ["file_path": file, "old_string": "            Spacer(minLength: 0)",
+                                                                          "new_string": "            Button(\"⧉\") { copy(repo.path) }\n            Spacer(minLength: 0)"]],
+                ["type": "tool_use", "id": "g", "name": "TaskUpdate", "input": ["taskId": "2", "status": "in_progress"]],
+                ["type": "tool_use", "id": "h", "name": "Bash", "input": ["command": "swift build -c release", "description": "Compiler"]]]]],
+            ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "f", "content": "ok"]]]],
+        ] { demo.apply(event) }
+        png(AnchoredBubble(layout: { let l = BubbleLayout(); l.tail = BubbleTail(edge: .top, position: 280); return l }(),
+                           content: AgentProgressView(agent: demo, onSend: { _ in }, onStop: {}, onClose: {}, onOpenVSCode: {},
+                                                      onTerminal: {}, onRemove: {}, rendering: true)), "agent-avancee.png")
+        png(HStack(spacing: 14) {
+            ForEach([("travaille", AgentLight.working), ("attend", .waiting), ("fini", .finished), ("vu", .idle), ("erreur", .error)], id: \.0) { item in
+                HStack(spacing: 5) { AgentLightView(light: item.1, size: 9); Text(item.0).font(Theme.mono(11)).foregroundStyle(Theme.text) }
+            }
+        }.padding(12), "agent-lumieres.png")
+
         let renderer = ImageRenderer(content: RadarAlertsView(stack: stack) { _, _ in }.background(Color(white: 0.25)))
         renderer.scale = 2
         if let image = renderer.cgImage,

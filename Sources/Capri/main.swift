@@ -28,6 +28,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: PetController?
     private var menu: CapriMenu?
 
+    /// Quitter Capri avec des agents au travail : on demande d'abord (leurs sessions restent reprenables).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let controller, !controller.agentManager.running.isEmpty else {
+            controller?.agentManager.agents.forEach { $0.terminate() }
+            return .terminateNow
+        }
+        let count = controller.agentManager.running.count
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? "Un agent travaille encore" : "\(count) agents travaillent encore"
+        alert.informativeText = "Quitter Capri les arrête. Leurs sessions restent reprenables (claude --resume, ou « Continuer dans le terminal »)."
+        alert.addButton(withTitle: "Quitter quand même")
+        alert.addButton(withTitle: "Annuler")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        controller.agentManager.agents.forEach { $0.terminate() }
+        return .terminateNow
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let library = SpriteLibrary()
         let controller = PetController(library: library)

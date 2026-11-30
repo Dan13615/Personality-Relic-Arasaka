@@ -439,6 +439,35 @@ réponses ne déclenchent pas ces hooks.
 Pour tester sans toucher à ton agenda : `{"op":"debug-alert"}` sur la socket `capri.sock` affiche
 un faux rappel, `{"op":"debug-alerts"}` liste les alertes et le dernier hook reçu.
 
+**Lancer un agent depuis le radar.** Déplie le bandeau et clique sur un dépôt, un worktree ou
+sa branche : le lanceur s'ouvre sous le bandeau. Écris ce que l'agent doit faire, choisis le
+modèle, l'effort, le mode (Normal = il demande avant de modifier ou de lancer une commande ;
+Modifs auto ; Plan ; Auto) et, si tu veux l'isoler, « Nouveau worktree » (il travaille alors dans
+`.claude/worktrees/` de ce dépôt). ⌘↩ lance, Échap ferme. Tes derniers choix sont gardés. Le petit
+↗ au bout d'une ligne met la fenêtre VS Code devant. La pastille « CAPRI » ouvre le panneau des
+agents (les tiens et les autres sessions Claude, « ＋ Nouvel agent… »).
+
+Un agent, c'est un vrai `claude` lancé par Capri dans ce dossier, avec TES réglages et les
+CLAUDE.md du projet, plus un court contexte (dépôt, branche, worktree, fichiers modifiés). Sa
+**lumière** apparaît sur la pastille de la fenêtre et sur la ligne du dépôt, avec son titre :
+cyan qui pulse = il travaille, orange = il attend ta permission, vert = fini, rouge = erreur ou
+arrêté. Un clic ouvre sa **vue d'avancée**, comme dans l'extension VS Code : ton prompt, son texte
+au fil de l'eau, chaque outil sur une ligne (fichier lu, modification avec +/− et le diff à
+déplier, commande avec sa sortie), sa liste de tâches cochée, les cartes d'autorisation, le
+résultat avec la durée et le coût. En bas : répondre (relance), ■ Stop (interrompt le tour ; un 2e
+clic ferme le programme), ⤢ VS Code, >_ « Continuer dans le terminal » (`claude --resume`), 🗑.
+
+Ses autorisations : les règles Claude Code du projet s'appliquent ; Capri refuse d'office les
+secrets (.env, clés, ~/.ssh…), sudo et tout fichier hors du dossier de l'agent ; le reste arrive
+sur une carte (sans réponse en 10 min : refusé), avec une alerte si sa vue est fermée. Ses commits
+n'ont pas de « Co-Authored-By: Claude ». Les agents utilisent le `claude` le plus récent installé
+(Homebrew, ~/.local/bin ou celui de l'extension VS Code) ; `claudePath` dans les réglages reste
+prioritaire. Quitter Capri avec un agent au travail demande confirmation (la session reste
+reprenable).
+
+Les sessions Claude que Capri n'a pas lancées (chats VS Code, terminal) ont aussi leur lumière,
+d'après `claude agents --json` et les hooks ; un clic met leur fenêtre devant.
+
 **Autorisation d'Accessibilité.** Pour lire le titre et la position des fenêtres de VS Code (et
 les mettre devant), macOS exige l'autorisation d'Accessibilité. Capri la demande une seule fois,
 quand le radar s'allume ; tant qu'elle manque, le bandeau affiche « Autorise Capri dans Réglages >
@@ -527,6 +556,10 @@ Capri/
     │   ├── RadarAlerts.swift     # la pile d'alertes sous le bandeau
     │   ├── ClaudeHooks.swift     # hooks Claude Code : installation, script relais, socket
     │   ├── SessionAlerts.swift   # événement de hook → alerte « Claude a fini »
+    │   ├── AgentRunner.swift     # un agent : claude en stream-json, journal, autorisations, interdits
+    │   ├── AgentManager.swift    # tous les agents + sessions externes (claude agents --json)
+    │   ├── AgentViews.swift      # lanceur, vue d'avancée, panneau Agents, lumières
+    │   ├── AgentPanels.swift     # leurs fenêtres, accrochées sous le bandeau
     │   └── HubSelfTest.swift     # --hub-selftest
     └── Resources/
         ├── Sprites/

@@ -52,6 +52,8 @@ struct CapriSettings: Codable {
     var radar: Bool = true
     /// « Suivre mes sessions Claude » : hooks Stop/Notification dans ~/.claude/settings.json → alertes.
     var claudeHooks: Bool = true
+    /// Les derniers choix du lanceur d'agents (modèle, effort, mode, worktree).
+    var agentOptions = AgentOptions()
 
     // Lecture tolérante : un réglage absent du fichier garde sa valeur par défaut.
     init() {}
@@ -80,6 +82,7 @@ struct CapriSettings: Codable {
         devAlways = try c.decodeIfPresent([String].self, forKey: .devAlways) ?? d.devAlways
         radar = try c.decodeIfPresent(Bool.self, forKey: .radar) ?? d.radar
         claudeHooks = try c.decodeIfPresent(Bool.self, forKey: .claudeHooks) ?? d.claudeHooks
+        agentOptions = (try? c.decodeIfPresent(AgentOptions.self, forKey: .agentOptions)) ?? d.agentOptions
     }
 
     // MARK: Fichiers

@@ -56,7 +56,10 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     // MARK: Tour de contrôle (radar)
     /// Le hub rassemble fenêtres VS Code, verrous IDE et état git ; le radar l'affiche en haut des écrans.
     let hub = Hub()
-    private(set) lazy var radar = RadarStripController(hub: hub)
+    private(set) lazy var radar = RadarStripController(hub: hub, agents: agentManager)
+    /// Les agents lancés depuis le radar (et les sessions Claude externes).
+    private(set) lazy var agentManager = AgentManager { [unowned self] in self.settings }
+    let agentPanels = AgentPanels()
     /// Les alertes qui descendent du bandeau (agenda, réponses, sessions Claude).
     let alerts = RadarAlertController()
     private lazy var sessionAlerts = ClaudeSessionAlerts(hub: hub, alerts: alerts)
@@ -820,6 +823,55 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             let rep = NSBitmapImageRep(cgImage: image)
             let ok = (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))) != nil
             send(["ok": ok, "skin": library.skin.rawValue, "pose": scene.currentPose.rawValue, "clip": scene.currentClip3D ?? "-"])
+        case "agent-approve":
+            // Le relais MCP d'un agent demande une autorisation (voir AgentRunner.approve).
+            guard let id = request["agent"] as? String, let agent = agentManager.agent(id: id) else {
+                send(["text": AgentRunner.decision(false, input: [:], message: "Agent inconnu pour Capri.")]); return
+            }
+            let text = await agent.approve(tool: request["tool_name"] as? String ?? "?", input: request["input"] as? [String: Any] ?? [:])
+            send(["text": text])
+        case "debug-agent-launch":
+            // Test : lancer un agent dans un dossier (à utiliser dans un dépôt jetable).
+            guard let folder = request["folder"] as? String, let prompt = request["prompt"] as? String else { send(["ok": false]); return }
+            var options = AgentOptions()
+            options.mode = request["mode"] as? String ?? "default"
+            options.model = request["model"] as? String ?? ""
+            options.newWorktree = request["worktree"] as? Bool ?? false
+            let repo = Git.info(for: folder)
+            let agent = agentManager.launch(folder: folder, repo: repo, options: options, prompt: prompt)
+            if request["open"] as? Bool == true, let agent { openProgress(agent, on: nil) }
+            send(["ok": agent != nil, "id": agent?.id.uuidString ?? ""])
+        case "debug-agent":
+            guard let id = request["id"] as? String, let agent = agentManager.agent(id: id) else { send(["ok": false]); return }
+            send(["light": String(describing: agent.light), "title": agent.title, "session": agent.sessionID ?? "",
+                  "running": agent.isRunning, "cwd": agent.workingDirectory,
+                  "pending": agent.pendingPermission.map { ["id": $0.id, "text": $0.text, "detail": $0.detail, "choices": $0.choices] } ?? [:],
+                  "tasks": agent.tasks.map { "\($0.status): \($0.subject)" },
+                  "entries": agent.entries.map { e -> String in
+                      switch e.kind {
+                      case .tool: return "[\(e.state)] \(e.tool) \(e.target) +\(e.added) -\(e.removed)"
+                      case .permission: return "permission: \(e.text) → \(e.answer ?? "en attente")"
+                      default: return "\(e.kind): " + String(e.text.prefix(120))
+                      }
+                  },
+                  "viewed": agent.isViewed, "alerts": alerts.all.map(\.title)])
+        case "debug-agent-answer":
+            guard let id = request["id"] as? String, let agent = agentManager.agent(id: id), let pending = agent.pendingPermission else { send(["ok": false]); return }
+            agent.answer(pending.id, with: request["choice"] as? String ?? "Autoriser")
+            send(["ok": true])
+        case "debug-agent-send":
+            guard let id = request["id"] as? String, let agent = agentManager.agent(id: id), let prompt = request["prompt"] as? String else { send(["ok": false]); return }
+            agentManager.send(prompt, to: agent)
+            send(["ok": true])
+        case "debug-agent-stop":
+            guard let id = request["id"] as? String, let agent = agentManager.agent(id: id) else { send(["ok": false]); return }
+            agent.stop()
+            send(["ok": true])
+        case "debug-agent-remove":
+            guard let id = request["id"] as? String, let agent = agentManager.agent(id: id) else { send(["ok": false]); return }
+            if agentPanels.shownAgent === agent { agentPanels.closeProgress() }
+            agentManager.remove(agent)
+            send(["ok": true])
         case "debug-alert":
             // Test : une fausse alerte d'agenda (rien n'est créé dans ton agenda), par le vrai chemin.
             let minutes = request["minutes"] as? Double ?? 5
@@ -1127,10 +1179,24 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     private func setUpRadar() {
         alerts.anchor = { [weak self] id in self?.radar.anchor(for: id) }
         alerts.avoid = { [weak self] id in
-            guard let self, self.chat.isOpen, self.radarMode, self.chatScreenID == id else { return nil }
-            return self.chat.frame
+            guard let self, self.radarMode else { return nil }
+            var frames = self.agentPanels.frames(on: id)
+            if self.chat.isOpen, self.chatScreenID == id { frames.append(self.chat.frame) }
+            guard var union = frames.first else { return nil }
+            for frame in frames.dropFirst() { union = union.union(frame) }
+            return union
         }
-        radar.onCapri = { [weak self] id in self?.toggleChat(on: id) }
+        // Mode radar : la pastille « Capri » ouvre le panneau des agents (la bulle classique reste sur ⌃⌥C).
+        radar.onCapri = { [weak self] id in self?.toggleAgentsList(on: id) }
+        radar.onLaunch = { [weak self] repo, id in self?.openLauncher(for: repo, on: id) }
+        radar.onOpenAgent = { [weak self] agent, id in self?.openProgress(agent, on: id) }
+        radar.onExternal = { [weak self] session in self?.openExternal(session) }
+        agentPanels.anchor = { [weak self] id in self?.radarChatAnchor(id) }
+        // On cherche le `claude` le plus récent en arrière-plan (chaque `--version` prend un instant).
+        let current = settings
+        DispatchQueue.global(qos: .utility).async { _ = ClaudeVersions.newest(settings: current) }
+        agentManager.onTurnEnded = { [weak self] agent in self?.agentTurnEnded(agent) }
+        agentManager.onNeedsPermission = { [weak self] agent in self?.agentNeedsPermission(agent) }
         radar.menuProvider = { [weak self] in self?.menuProvider?() }
         radar.onLayout = { [weak self] in self?.radarLayoutChanged() }
         if settings.radar { radar.start() }
@@ -1153,7 +1219,10 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             panel.orderOut(nil)
             for notification in notificationQueue { showCalendarAlert(notification) }
             notificationQueue.removeAll()
+            agentManager.startPolling()
         } else {
+            agentPanels.closeAll()
+            agentManager.stopPolling()
             panel.orderFrontRegardless()
             ensureOnScreen(reason: "radar éteint")
         }
@@ -1164,7 +1233,14 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     private func applyClaudeHooks() {
         if settings.claudeHooks {
             if hookServer == nil {
-                let server = HookSocketServer { [weak self] event, ppid in self?.sessionAlerts.handle(event, ppid: ppid) }
+                let server = HookSocketServer { [weak self] event, ppid in
+                    guard let self else { return }
+                    // Les sessions lancées par Capri ont leur propre alerte : on ignore leurs hooks.
+                    let session = event["session_id"] as? String ?? ""
+                    if self.agentManager.owns(sessionID: session) { return }
+                    self.agentManager.hookEvent(name: event["hook_event_name"] as? String ?? "", sessionID: session)
+                    self.sessionAlerts.handle(event, ppid: ppid)
+                }
                 server.start()
                 hookServer = server
             }
@@ -1185,6 +1261,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     /// Le bandeau a bougé : la bulle (si elle est ouverte sous le radar) et les alertes suivent.
     private func radarLayoutChanged() {
         if radarMode, chat.isOpen, let (point, target) = radarChatAnchor(chatScreenID) { chat.place(below: point, on: target) }
+        agentPanels.relayout()
         alerts.relayout()
     }
 
@@ -1194,6 +1271,122 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         guard let target else { return nil }
         let point = radar.anchor(for: target.displayID) ?? CGPoint(x: target.frame.midX, y: target.visibleFrame.maxY - 4)
         return (point, target)
+    }
+
+    // MARK: - Agents
+
+    private func toggleAgentsList(on id: CGDirectDisplayID?) {
+        if agentPanels.isListOpen { agentPanels.closeList(); return }
+        // Les dossiers proposés : tous les dépôts, worktrees et sous-modules visibles dans le radar.
+        var folders: [GitRepoInfo] = []
+        for screen in hub.screens {
+            for window in screen.windows {
+                for group in window.groups { for repo in group.all where !folders.contains(where: { $0.path == repo.path }) { folders.append(repo) } }
+            }
+        }
+        let view = AgentsListView(manager: agentManager, folders: folders,
+                                  onOpen: { [weak self] agent in self?.openProgress(agent, on: id) },
+                                  onExternal: { [weak self] session in self?.openExternal(session) },
+                                  onNew: { [weak self] repo in self?.openLauncher(for: repo, on: id) },
+                                  onClose: { [weak self] in self?.agentPanels.closeList() })
+        agentPanels.showList(view, on: id)
+    }
+
+    /// Le lanceur d'agent pour un dossier (clic sur un dépôt, un worktree ou une branche du radar).
+    func openLauncher(for repo: GitRepoInfo, on id: CGDirectDisplayID?) {
+        let busy = agentManager.agents.contains { $0.folder == repo.path && ($0.light == .working || $0.light == .waiting) }
+        let model = LauncherModel(folder: repo.path, repo: repo, options: settings.agentOptions, models: claudeModels,
+                                  busyWarning: busy ? "Un agent de Capri travaille déjà ici : coche « Nouveau worktree » pour l'isoler." : nil)
+        model.onCancel = { [weak self] in self?.agentPanels.closeLauncher() }
+        model.onLaunch = { [weak self] model in
+            guard let self else { return }
+            self.settings.agentOptions = model.options
+            self.settings.save()
+            self.agentPanels.closeLauncher()
+            if let agent = self.agentManager.launch(folder: model.folder, repo: model.repo, options: model.options, prompt: model.prompt) {
+                self.openProgress(agent, on: id)
+            }
+        }
+        agentPanels.showLauncher(model, on: id)
+    }
+
+    /// La vue d'avancée d'un agent, sous le bandeau.
+    func openProgress(_ agent: AgentRunner, on id: CGDirectDisplayID?) {
+        alerts.dismiss(key: "agent:" + agent.id.uuidString)
+        alerts.dismiss(key: "agent-perm:" + agent.id.uuidString)
+        let view = AgentProgressView(agent: agent,
+                                     onSend: { [weak self] text in self?.agentManager.send(text, to: agent) },
+                                     onStop: { agent.stop() },
+                                     onClose: { [weak self] in self?.agentPanels.closeProgress() },
+                                     onOpenVSCode: { [weak self] in self?.openInVSCode(agent.workingDirectory) },
+                                     onTerminal: { [weak self] in self?.continueInTerminal(agent) },
+                                     onRemove: { [weak self] in
+                                         self?.agentPanels.closeProgress()
+                                         self?.agentManager.remove(agent)
+                                     })
+        agentPanels.showProgress(view, for: agent, on: id)
+    }
+
+    private func openExternal(_ session: ExternalSession) {
+        agentManager.markSeen(session)
+        if let window = hub.window(containing: session.cwd) {
+            hub.windowWatcher.raise(window)
+        } else if let app = ProcessTree.hostApplication(of: session.pid) {
+            app.activate()
+        }
+    }
+
+    private func openInVSCode(_ folder: String) {
+        if let window = hub.window(containing: folder) { hub.windowWatcher.raise(window); return }
+        guard let vscode = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.VSCode") else { return }
+        NSWorkspace.shared.open([URL(fileURLWithPath: folder)], withApplicationAt: vscode, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// « Continuer dans le terminal » : un petit fichier .command que Terminal ouvre et exécute
+    /// (pas d'AppleScript : aucune autorisation « Automatisation » à demander).
+    private func continueInTerminal(_ agent: AgentRunner) {
+        guard let session = agent.sessionID, let claude = agentManager.executable else { return }
+        if agent.isRunning { agent.terminate() }   // une session ne doit pas tourner à deux endroits
+        func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let script = "#!/bin/zsh\ncd \(quote(agent.workingDirectory)) && exec \(quote(claude.path)) --resume \(session)\n"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("capri-\(session.prefix(8)).command")
+        do {
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            chmod(url.path, 0o755)
+            NSWorkspace.shared.open(url)
+        } catch {
+            log.error("Terminal : \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func agentScreen(_ agent: AgentRunner) -> NSScreen {
+        hub.window(containing: agent.folder).flatMap { hub.screen(of: $0) } ?? NSScreen.withMouse ?? screen
+    }
+
+    private func agentTurnEnded(_ agent: AgentRunner) {
+        alerts.dismiss(key: "agent-perm:" + agent.id.uuidString)
+        guard !agent.isViewed else { return }
+        let last = agent.entries.last { $0.kind == .text }?.text ?? agent.lastSummary
+        let failed = agent.light == .error
+        let place = agent.repo.map { "\($0.name) (\($0.branchLabel))" } ?? (agent.folder as NSString).lastPathComponent
+        alerts.push(RadarAlert(key: "agent:" + agent.id.uuidString, label: "agent",
+                               title: (failed ? "Agent arrêté · " : "Agent fini · ") + agent.title,
+                               text: place + " — " + ClaudeSessionAlerts.excerpt(last), time: ClaudeSessionAlerts.clock(),
+                               actions: [RadarAlert.Action(title: "Ouvrir", isPrimary: true) { [weak self] in
+                                   self?.openProgress(agent, on: self?.agentScreen(agent).displayID)
+                               }, RadarAlert.Action(title: "OK") { agent.isViewed = true; agent.isViewed = false }],
+                               autoClose: nil), on: agentScreen(agent))
+    }
+
+    private func agentNeedsPermission(_ agent: AgentRunner) {
+        guard !agent.isViewed, let pending = agent.pendingPermission else { return }
+        alerts.push(RadarAlert(key: "agent-perm:" + agent.id.uuidString, label: "agent",
+                               title: "Claude attend ta permission · " + agent.title,
+                               text: pending.text + (pending.detail.isEmpty ? "" : "\n" + ClaudeSessionAlerts.excerpt(pending.detail, limit: 160)),
+                               time: ClaudeSessionAlerts.clock(),
+                               actions: [RadarAlert.Action(title: "Ouvrir", isPrimary: true) { [weak self] in
+                                   self?.openProgress(agent, on: self?.agentScreen(agent).displayID)
+                               }], autoClose: nil), on: agentScreen(agent))
     }
 
     /// Agenda en mode radar : une alerte sous le bandeau de l'écran de la souris (mêmes boutons).

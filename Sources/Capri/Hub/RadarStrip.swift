@@ -84,8 +84,17 @@ final class RadarStripController {
     /// Le bandeau a bougé ou changé de taille : les alertes et la bulle accrochées dessous suivent.
     var onLayout: () -> Void = {}
 
-    init(hub: Hub) {
+    /// Clic sur un dépôt, un worktree ou sa branche : le lanceur d'agent pour ce dossier.
+    var onLaunch: (GitRepoInfo, CGDirectDisplayID) -> Void = { _, _ in }
+    /// Clic sur la lumière d'un agent de Capri : sa vue d'avancée.
+    var onOpenAgent: (AgentRunner, CGDirectDisplayID) -> Void = { _, _ in }
+    /// Clic sur la lumière d'une session externe : sa fenêtre VS Code devant.
+    var onExternal: (ExternalSession) -> Void = { _ in }
+    private let agents: AgentManager
+
+    init(hub: Hub, agents: AgentManager) {
         self.hub = hub
+        self.agents = agents
     }
 
     func start() {
@@ -147,8 +156,11 @@ final class RadarStripController {
             if strips[id] == nil {
                 let state = RadarStripState(screenID: id)
                 let panel = RadarPanel()
-                let view = RadarStripView(hub: hub, state: state,
+                let view = RadarStripView(hub: hub, agents: agents, state: state,
                                           onRaise: { [weak self] window in self?.hub.raise(window) },
+                                          onLaunch: { [weak self] repo in self?.onLaunch(repo, id) },
+                                          onOpenAgent: { [weak self] agent in self?.onOpenAgent(agent, id) },
+                                          onExternal: { [weak self] session in self?.onExternal(session) },
                                           onSize: { [weak self] size in self?.contentSized(size, screen: id) },
                                           onCapri: { [weak self] in self?.onCapri(id) },
                                           onMenu: { [weak self] in self?.popUpMenu(at: nil, in: nil) })
@@ -248,8 +260,12 @@ struct NeonPillBackground: View {
 
 struct RadarStripView: View {
     @ObservedObject var hub: Hub
+    @ObservedObject var agents: AgentManager
     @ObservedObject var state: RadarStripState
     var onRaise: (RadarWindow) -> Void
+    var onLaunch: (GitRepoInfo) -> Void = { _ in }
+    var onOpenAgent: (AgentRunner) -> Void = { _ in }
+    var onExternal: (ExternalSession) -> Void = { _ in }
     var onSize: (CGSize) -> Void
     var onCapri: () -> Void = {}
     var onMenu: () -> Void = {}
@@ -266,6 +282,10 @@ struct RadarStripView: View {
     @ViewBuilder private var content: some View {
         HStack(alignment: .top, spacing: 6) {
             capriPill
+            // Les agents qui ne sont dans aucune fenêtre VS Code de cet écran… s'affichent sur l'écran principal.
+            if state.isPrimary {
+                ForEach(orphanAgents) { agent in agentPill(agent) }
+            }
             radarContent
         }
     }
@@ -346,6 +366,13 @@ struct RadarStripView: View {
             if window.window.folders.count > 1 {
                 Text("+\(window.window.folders.count - 1)").foregroundStyle(Theme.dim)
             }
+            // Les agents qui travaillent dans les dépôts de cette fenêtre : lumière + titre du plus actif.
+            let active = activity(in: window)
+            if !active.isEmpty {
+                Text("│").foregroundStyle(Theme.dim.opacity(0.5))
+                ForEach(Array(active.prefix(3).enumerated()), id: \.offset) { _, item in AgentLightView(light: item.light) }
+                if let title = active.first?.title { Text(title).foregroundStyle(Theme.text.opacity(0.85)).frame(maxWidth: 160) }
+            }
         }
         .font(Theme.mono(11))
         .lineLimit(1)
@@ -390,21 +417,84 @@ struct RadarStripView: View {
         return parts.isEmpty ? "VS Code" : parts.joined(separator: " · ")
     }
 
+    /// Une ligne : clic = lancer un agent ICI ; ↗ = la fenêtre VS Code devant ; les lumières des agents
+    /// de ce dossier (clic = leur vue d'avancée, ou leur fenêtre pour une session externe).
     private func row(_ repo: GitRepoInfo, prefix: String, window: RadarWindow) -> some View {
         let isOpen = window.openPaths.contains(repo.path)
-        return Button { onRaise(window) } label: {
-            HStack(spacing: 6) {
-                Text(prefix + repo.name).foregroundStyle(isOpen ? Theme.green : Theme.text)
-                    .fontWeight(isOpen ? .bold : .regular)
-                Text(repo.branchLabel).foregroundStyle(Theme.magenta)
-                Text(repo.changedLabel).foregroundStyle(repo.changed > 0 ? Theme.amber : Theme.dim)
-                if let sync = repo.syncLabel { Text(sync).foregroundStyle(Theme.green) }
-                Spacer(minLength: 0)
+        return HStack(spacing: 6) {
+            Button { onLaunch(repo) } label: {
+                HStack(spacing: 6) {
+                    Text(prefix + repo.name).foregroundStyle(isOpen ? Theme.green : Theme.text)
+                        .fontWeight(isOpen ? .bold : .regular)
+                    Text(repo.branchLabel).foregroundStyle(Theme.magenta)
+                    Text(repo.changedLabel).foregroundStyle(repo.changed > 0 ? Theme.amber : Theme.dim)
+                    if let sync = repo.syncLabel { Text(sync).foregroundStyle(Theme.green) }
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help("Lancer un agent dans \(repo.path)")
+            ForEach(agentsIn(repo.path)) { agent in
+                Button { onOpenAgent(agent) } label: {
+                    HStack(spacing: 4) {
+                        AgentLightView(light: agent.light)
+                        Text(agent.title).foregroundStyle(Theme.text.opacity(0.85)).lineLimit(1).frame(maxWidth: 170, alignment: .leading)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(agents.externals.filter { $0.cwd == repo.path && $0.light != nil }) { session in
+                Button { onExternal(session) } label: {
+                    HStack(spacing: 4) {
+                        AgentLightView(light: session.light ?? .idle)
+                        Text(session.name).foregroundStyle(Theme.dim).lineLimit(1).frame(maxWidth: 140, alignment: .leading)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Session \(session.kind) : clic = sa fenêtre")
+            }
+            Spacer(minLength: 0)
+            Button { onRaise(window) } label: { Text("↗").foregroundStyle(Theme.dim) }
+                .buttonStyle(.plain)
+                .help("Mettre la fenêtre VS Code devant")
+        }
+    }
+
+    // MARK: Agents dans le bandeau
+
+    /// Les agents de Capri qui travaillent dans ce dossier (ou dans un worktree créé depuis lui).
+    private func agentsIn(_ path: String) -> [AgentRunner] {
+        agents.agents.filter { $0.folder == path }
+    }
+
+    private struct Activity { let light: AgentLight; let title: String }
+
+    /// Agents et sessions externes actifs dans les dépôts d'une fenêtre (les plus urgents d'abord).
+    private func activity(in window: RadarWindow) -> [Activity] {
+        let paths = Set(window.groups.flatMap { $0.all.map(\.path) })
+        let mine = agents.agents.filter { paths.contains($0.folder) && $0.light != .idle }.map { Activity(light: $0.light, title: $0.title) }
+        let others = agents.externals.filter { paths.contains($0.cwd) }.compactMap { s in s.light.map { Activity(light: $0, title: s.name) } }
+        let rank: (AgentLight) -> Int = { switch $0 { case .waiting: 0; case .working: 1; case .error: 2; case .finished: 3; case .idle: 4 } }
+        return (mine + others).sorted { rank($0.light) < rank($1.light) }
+    }
+
+    /// Les agents de Capri dont le dossier n'est dans aucune fenêtre VS Code.
+    private var orphanAgents: [AgentRunner] {
+        let paths = Set(hub.screens.flatMap { $0.windows.flatMap { $0.groups.flatMap { $0.all.map(\.path) } } })
+        return agents.agents.filter { !paths.contains($0.folder) && $0.light != .idle }
+    }
+
+    private func agentPill(_ agent: AgentRunner) -> some View {
+        Button { onOpenAgent(agent) } label: {
+            HStack(spacing: 5) {
+                AgentLightView(light: agent.light)
+                Text(agent.title).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: 180)
+            }
+            .font(Theme.mono(11))
+            .padding(.horizontal, 10).frame(height: 24)
+            .background(NeonPillBackground(radius: 12))
         }
         .buttonStyle(.plain)
-        .help(repo.path)
     }
 
     private func dotColor(_ repo: GitRepoInfo?) -> Color {
