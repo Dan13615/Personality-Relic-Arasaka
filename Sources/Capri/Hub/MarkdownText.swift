@@ -121,7 +121,11 @@ struct MarkdownText: View {
             }
         case .code(let language, let text):
             VStack(alignment: .leading, spacing: 3) {
-                if !language.isEmpty { Text(language).font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.dim) }
+                HStack {
+                    if !language.isEmpty { Text(language).font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.dim) }
+                    Spacer()
+                    CopyButton(text: text, label: "⧉")
+                }
                 codeBody(text)
             }
             .padding(8)

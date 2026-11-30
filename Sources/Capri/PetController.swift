@@ -864,6 +864,18 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             guard let id = request["id"] as? String, let agent = agentManager.agent(id: id), let prompt = request["prompt"] as? String else { send(["ok": false]); return }
             agentManager.send(prompt, to: agent)
             send(["ok": true])
+        case "debug-agent-copy":
+            // Test : « Copier la réponse » du dernier tour, dans un presse-papiers PRIVÉ (nommé),
+            // pour ne jamais écraser ce que Daniil a copié.
+            guard let id = request["id"] as? String, let agent = agentManager.agent(id: id),
+                  let result = agent.entries.last(where: { $0.kind == .result }),
+                  let final = AgentProgressView.finalAnswer(in: agent.entries, before: result.id) else { send(["ok": false]); return }
+            let previous = Clipboard.pasteboard
+            let board = NSPasteboard(name: NSPasteboard.Name(request["pasteboard"] as? String ?? "com.dan13615.capri.test"))
+            Clipboard.pasteboard = board
+            Clipboard.copy(MarkdownText.clean(final))
+            Clipboard.pasteboard = previous
+            send(["ok": true, "copied": board.string(forType: .string) ?? ""])
         case "debug-agent-stop":
             guard let id = request["id"] as? String, let agent = agentManager.agent(id: id) else { send(["ok": false]); return }
             agent.stop()

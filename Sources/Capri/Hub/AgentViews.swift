@@ -224,13 +224,17 @@ struct AgentProgressView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Theme.magenta.opacity(0.15)))
                 .textSelection(.enabled)
         case .text:
-            MarkdownText(text: entry.text)
+            ClaudeMessageView(text: entry.text)
         case .tool:
             ToolRow(entry: entry)
         case .permission:
             PermissionCard(entry: entry) { choice, message in agent.answer(entry.id, with: choice, message: message) }
         case .result:
-            Text(entry.text).font(Theme.mono(11, .bold)).foregroundStyle(Theme.green)
+            VStack(alignment: .leading, spacing: 4) {
+                // « Copier » sous la réponse finale de chaque tour (le dernier texte de Claude).
+                if let final = finalAnswer(before: entry) { CopyButton(text: final, label: "⧉ Copier la réponse") }
+                Text(entry.text).font(Theme.mono(11, .bold)).foregroundStyle(Theme.green)
+            }
         case .error:
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.text).font(Theme.mono(11.5, .bold)).foregroundStyle(AgentLightView.color(.error))
@@ -239,6 +243,16 @@ struct AgentProgressView: View {
         case .notice:
             Text(entry.text).font(Theme.mono(11)).foregroundStyle(Theme.amber)
         }
+    }
+
+    /// La réponse finale d'un tour : le dernier texte de Claude (hors sous-agents) avant le résultat.
+    func finalAnswer(before result: AgentEntry) -> String? {
+        Self.finalAnswer(in: agent.entries, before: result.id)
+    }
+
+    static func finalAnswer(in entries: [AgentEntry], before id: String) -> String? {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        return entries[..<index].last { $0.kind == .text && $0.parent == nil && !$0.text.isEmpty }?.text
     }
 
     /// Session externe : lecture seule tant qu'elle tourne ; au repos, « Continuer ici » (une copie).
