@@ -400,6 +400,47 @@ MCP (le même programme Capri, lancé avec `--mcp-server`) qui relaie chaque app
 socket dans `~/Library/Application Support/Capri/`. C'est donc toujours l'app qui agit, avec SES
 autorisations macOS. Ollama pourra plus tard utiliser le même registre avec son API d'outils.
 
+## Le radar (tour de contrôle, étape 1)
+
+Un bandeau néon, en haut de chaque écran juste sous la barre des menus, qui montre les fenêtres
+VS Code de CET écran : une pastille par fenêtre, « dépôt · branche · N modifiés » (↑/↓ = commits
+en avance/retard sur la branche suivie). Survole-le (ou clique) pour le déplier : chaque dépôt avec
+ses worktrees (⎇) et ses sous-modules (◫), le dossier ouvert en vert. Un clic sur une ligne met
+la fenêtre VS Code correspondante au premier plan. Le radar ne fait que LIRE : aucune commande git
+n'écrit dans tes dépôts (`GIT_OPTIONAL_LOCKS=0`, jamais de fetch ni de checkout).
+
+On l'allume ou l'éteint avec « Radar » dans le menu de Capri (réglage `radar` de settings.json).
+
+**Autorisation d'Accessibilité.** Pour lire le titre et la position des fenêtres de VS Code (et
+les mettre devant), macOS exige l'autorisation d'Accessibilité. Capri la demande une seule fois,
+quand le radar s'allume ; tant qu'elle manque, le bandeau affiche « Autorise Capri dans Réglages >
+Confidentialité et sécurité > Accessibilité » avec un bouton qui ouvre la bonne page. Avec la
+signature « Capri Dev » (voir plus bas), l'autorisation survit aux recompilations.
+
+**Le titre des fenêtres VS Code.** Le radar retrouve le dossier d'une fenêtre grâce à son titre,
+qui contient le chemin complet avec ce réglage VS Code (déjà ajouté, l'ancien fichier est gardé dans
+`settings.json.bak-capri`) :
+
+```json
+"window.title": "${dirty}${activeEditorShort}${separator}${rootName}${separator}${rootPath}"
+```
+
+Pour un espace de travail à plusieurs dossiers, il lit le fichier `.code-workspace`, ou à défaut
+les dossiers notés par l'extension Claude Code dans `~/.claude/ide/*.lock` (sans jamais lire le
+jeton secret qu'ils contiennent).
+
+**Comment ça marche.** `Hub/WindowWatcher` lit les fenêtres toutes les 2 s (et dès que tu changes
+d'app), `Hub/GitWatcher` lit git en arrière-plan quand FSEvents signale un changement dans un
+dossier .git (branche, commit, index, worktree), plus un tour toutes les 30 s ; `Hub/Hub` range tout
+par écran → fenêtre → dépôt → worktrees ; `Hub/RadarStrip` dessine un bandeau par écran.
+
+```bash
+build/Capri.app/Contents/MacOS/Capri --hub-selftest
+```
+
+affiche les verrous IDE (sans le jeton), l'état git des dossiers trouvés (regroupés) et, si
+l'Accessibilité est autorisée, les fenêtres VS Code avec leur écran.
+
 ## Organisation des fichiers
 
 ```
@@ -449,6 +490,13 @@ Capri/
     │   ├── ConnectorGate.swift   # le portier des connecteurs claude.ai (confirmations)
     │   ├── GoogleAuth.swift      # connexion Google (OAuth + PKCE, jeton dans le Trousseau)
     │   └── GoogleTools.swift     # Carnet de Capri (Google Docs) et Google Tasks
+    ├── Hub/                      # la tour de contrôle (étape 1 : le radar)
+    │   ├── IDELocks.swift        # lit ~/.claude/ide/*.lock (sans le jeton)
+    │   ├── WindowWatcher.swift   # fenêtres VS Code via l'Accessibilité, titre → dossiers
+    │   ├── GitWatcher.swift      # git en lecture seule + FSEvents, regroupe worktrees et sous-modules
+    │   ├── Hub.swift             # range tout par écran → fenêtre → dépôt
+    │   ├── RadarStrip.swift      # le bandeau néon, une fenêtre par écran
+    │   └── HubSelfTest.swift     # --hub-selftest
     └── Resources/
         ├── Sprites/
         │   ├── *.png             # une image fixe par pose (ce que l'app charge aujourd'hui)
