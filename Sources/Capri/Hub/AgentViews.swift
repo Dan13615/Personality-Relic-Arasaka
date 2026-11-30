@@ -224,12 +224,11 @@ struct AgentProgressView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Theme.magenta.opacity(0.15)))
                 .textSelection(.enabled)
         case .text:
-            Text(MessageRow.markdown(entry.text)).font(Theme.mono(12)).foregroundStyle(Theme.text)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            MarkdownText(text: entry.text)
         case .tool:
             ToolRow(entry: entry)
         case .permission:
-            PermissionCard(entry: entry) { choice in agent.answer(entry.id, with: choice) }
+            PermissionCard(entry: entry) { choice, message in agent.answer(entry.id, with: choice, message: message) }
         case .result:
             Text(entry.text).font(Theme.mono(11, .bold)).foregroundStyle(Theme.green)
         case .error:
