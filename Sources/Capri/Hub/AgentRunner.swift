@@ -141,6 +141,28 @@ enum AgentLight: Equatable {
     case finished    // vert : fini (jusqu'à ce que tu l'ouvres)
     case idle        // gris : fini et vu, prêt pour une relance
     case error       // rouge : erreur ou arrêté
+    case interrupted // violet : elle travaillait quand Capri s'est fermée (« Reprendre »)
+
+    /// Pour agents.json.
+    var stored: String {
+        switch self {
+        case .working: return "working"
+        case .waiting: return "waiting"
+        case .finished: return "finished"
+        case .idle: return "idle"
+        case .error: return "error"
+        case .interrupted: return "interrompue"
+        }
+    }
+
+    /// À la relance : ce qui travaillait ou attendait est « interrompue » ; fini et vu → gris.
+    static func restored(_ stored: String) -> AgentLight {
+        switch stored {
+        case "working", "waiting", "interrompue": return .interrupted
+        case "error", "stopped": return .error
+        default: return .idle
+        }
+    }
 }
 
 // MARK: - Un agent
@@ -173,7 +195,14 @@ final class AgentRunner: ObservableObject, Identifiable {
     @Published private(set) var workingDirectory: String
     @Published private(set) var isRunning = false
     @Published private(set) var lastSummary = ""
-    let startedAt = Date()
+    private(set) var startedAt = Date()
+    /// Dernière activité (pour l'expiration des sessions après 7 jours).
+    private(set) var lastActivity = Date()
+    /// Relecture d'un transcript (session restaurée) : questions et plans passés en lecture seule.
+    private var replaying = false
+    /// Session restaurée que VS Code (ou un autre programme) a rouverte : lecture seule ici,
+    /// jamais deux programmes sur la même session.
+    @Published var liveElsewhere = false
     private var turnStartedAt = Date()
 
     /// Appelé à la fin d'un tour (pour l'alerte « Agent fini »), et quand une permission attend.
@@ -584,13 +613,13 @@ final class AgentRunner: ObservableObject, Identifiable {
         case "AskUserQuestion":
             // Agent de Capri : la carte de questions arrive par la demande d'autorisation.
             // Session VS Code / terminal (lecture seule) : on montre les questions, et la réponse au retour.
-            if isExternal {
+            if isExternal || replaying {
                 let questions = AgentQuestion.parse(input)
                 append(AgentEntry(id: id, kind: .question, text: questions.count > 1 ? "Claude a posé \(questions.count) questions" : "Claude a posé une question",
                                   tool: name, parent: parent, questions: questions))
             }
             return
-        case "ExitPlanMode" where isExternal:
+        case "ExitPlanMode" where isExternal || replaying:
             append(AgentEntry(id: id, kind: .plan, text: "Plan proposé", tool: name, detail: input["plan"] as? String ?? "", parent: parent))
             return
         case "ExitPlanMode":
@@ -679,7 +708,40 @@ final class AgentRunner: ObservableObject, Identifiable {
         }
     }
 
+    /// Une session retrouvée après une relance : ses réglages d'origine, son identifiant, son état,
+    /// et son historique relu dans le transcript. Écrire dans son onglet la relance (--resume).
+    static func restored(_ saved: SavedAgent, transcript: [[String: Any]]) -> AgentRunner {
+        let options = AgentOptions(model: saved.model, effort: saved.effort, mode: saved.mode, newWorktree: saved.newWorktree)
+        let agent = AgentRunner(folder: saved.folder, repo: Git.info(for: saved.folder), options: options, title: saved.title)
+        agent.usePersona = saved.persona
+        agent.sessionID = saved.sessionID
+        agent.workingDirectory = saved.workingDirectory
+        agent.startedAt = saved.createdAt
+        agent.replaying = true
+        for line in transcript { agent.applyTranscript(line) }
+        agent.replaying = false
+        let title = saved.title
+        agent.title = title                       // le titre d'origine (pas celui d'une IA)
+        agent.lastActivity = saved.lastActivity
+        agent.light = AgentLight.restored(saved.state)
+        if agent.light == .interrupted {
+            agent.entries.append(AgentEntry(id: UUID().uuidString, kind: .notice,
+                                            text: "⏸ Interrompue quand Capri s'est fermée. « Reprendre » la relance là où elle s'était arrêtée."))
+        }
+        return agent
+    }
+
+    /// L'état à enregistrer dans agents.json.
+    func saved(tabOpen: Bool, selected: Bool) -> SavedAgent? {
+        guard let sessionID else { return nil }
+        return SavedAgent(sessionID: sessionID, folder: folder, workingDirectory: workingDirectory, title: title,
+                          model: options.model, effort: options.effort, mode: mode, persona: usePersona,
+                          newWorktree: options.newWorktree, createdAt: startedAt, lastActivity: lastActivity,
+                          state: light.stored, tabOpen: tabOpen, selected: selected)
+    }
+
     private func append(_ entry: AgentEntry) {
+        if !replaying { lastActivity = Date() }
         entries.append(entry)
         // On garde le journal raisonnable (les très longues sessions).
         if entries.count > 600 { entries.removeFirst(entries.count - 600) }

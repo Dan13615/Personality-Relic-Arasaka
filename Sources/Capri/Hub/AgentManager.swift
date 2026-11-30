@@ -57,16 +57,90 @@ final class AgentManager: ObservableObject {
         }
         agent.onTurnEnded = { [weak self] in self?.onTurnEnded($0) }
         agent.onNeedsPermission = { [weak self] in self?.onNeedsPermission($0) }
-        // Chaque changement d'un agent fait se redessiner le bandeau et le panneau.
-        subscriptions[agent.id] = agent.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        track(agent)
         agents.insert(agent, at: 0)
         agent.start(prompt: prompt, executable: executable, mcpConfig: nil)
+        log.notice("Agent lancé dans \(folder, privacy: .public)")
         return agent
     }
 
     func send(_ prompt: String, to agent: AgentRunner) {
         guard let executable else { return }
+        // Jamais deux programmes sur la même session : si VS Code (ou un autre) l'a rouverte, on n'y écrit pas.
+        if !agent.isRunning, let id = agent.sessionID, liveSessionIDs.contains(id) {
+            agent.liveElsewhere = true
+            return
+        }
         agent.send(prompt, executable: executable, mcpConfig: nil)
+        schedulePersist()
+    }
+
+    // MARK: Garder les sessions après une relance (agents.json)
+
+    /// Où enregistrer (les tests utilisent un dossier à eux).
+    var storeURL = AgentStore.defaultURL
+    /// Les onglets du panneau de droite : identifiants des sessions ouvertes, et celle qui est affichée.
+    var tabState: () -> (open: [String], selected: String?) = { ([], nil) }
+    private var persistWork: DispatchWorkItem?
+    /// Toutes les sessions que `claude agents --json` voit vivantes (dans VS Code, un terminal…).
+    private(set) var liveSessionIDs: Set<String> = []
+
+    /// Chaque changement d'un agent redessine le bandeau et le panneau, et sera enregistré.
+    private func track(_ agent: AgentRunner) {
+        agent.onTurnEnded = { [weak self] in self?.onTurnEnded($0); self?.schedulePersist() }
+        agent.onNeedsPermission = { [weak self] in self?.onNeedsPermission($0) }
+        subscriptions[agent.id] = agent.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+            self?.schedulePersist()
+        }
+    }
+
+    /// On enregistre au plus deux fois par seconde (un agent qui écrit change très souvent).
+    func schedulePersist() {
+        persistWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.persistNow() } }
+        persistWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    func persistNow() {
+        let tabs = tabState()
+        let list = agents.compactMap { agent -> SavedAgent? in
+            guard let id = agent.sessionID else { return nil }
+            return agent.saved(tabOpen: tabs.open.contains(id), selected: tabs.selected == id)
+        }
+        AgentStore.save(list, to: storeURL)
+    }
+
+    /// Au lancement : les sessions enregistrées reviennent (sans programme : écrire dans leur onglet
+    /// les relance avec --resume). Renvoie celles dont l'onglet était ouvert, et celle qui était affichée.
+    @discardableResult
+    func restore() -> (tabs: [AgentRunner], selected: AgentRunner?) {
+        var tabs: [AgentRunner] = []
+        var selected: AgentRunner?
+        for saved in AgentStore.load(from: storeURL) where !agents.contains(where: { $0.sessionID == saved.sessionID }) {
+            let transcript = Self.transcriptURL(sessionID: saved.sessionID).map { Self.readTranscript($0) } ?? []
+            let agent = AgentRunner.restored(saved, transcript: transcript)
+            track(agent)
+            agents.append(agent)
+            if saved.tabOpen { tabs.append(agent) }
+            if saved.selected { selected = agent }
+        }
+        agents.sort { $0.lastActivity > $1.lastActivity }
+        if !agents.isEmpty { log.notice("Sessions retrouvées : \(self.agents.count)") }
+        return (tabs, selected)
+    }
+
+    /// Les lignes d'un transcript (la fin : 3 Mo au plus, sans la ligne coupée).
+    static func readTranscript(_ url: URL) -> [[String: Any]] {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let start = size > 3_000_000 ? size - 3_000_000 : 0
+        try? handle.seek(toOffset: start)
+        var data = (try? handle.readToEnd()) ?? Data()
+        if start > 0, let newline = data.firstIndex(of: 0x0A) { data = Data(data[(newline + 1)...]) }
+        return data.split(separator: 0x0A).compactMap { try? JSONSerialization.jsonObject(with: Data($0)) as? [String: Any] }
     }
 
     /// ✕ : ferme le programme et retire l'agent de la liste (la session reste reprenable dans claude).
@@ -74,6 +148,7 @@ final class AgentManager: ObservableObject {
         agent.terminate()
         subscriptions[agent.id] = nil
         agents.removeAll { $0.id == agent.id }
+        persistNow()
     }
 
     // MARK: Voir une session externe (VS Code, terminal) dans le panneau de droite
@@ -169,12 +244,16 @@ final class AgentManager: ObservableObject {
         agent.seed(entries: viewer.entries + [AgentEntry(id: UUID().uuidString, kind: .notice,
                                                          text: "↳ Suite dans Capri (copie de la session \(viewer.hostLabel ?? ""))")],
                    tasks: viewer.tasks)
-        agent.onTurnEnded = { [weak self] in self?.onTurnEnded($0) }
-        agent.onNeedsPermission = { [weak self] in self?.onNeedsPermission($0) }
-        subscriptions[agent.id] = agent.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        track(agent)
         agents.insert(agent, at: 0)
         agent.start(prompt: prompt, executable: executable, mcpConfig: nil, forkFrom: sessionID)
         return agent
+    }
+
+    /// Pour les tests : comme si `claude agents --json` voyait ces sessions vivantes.
+    func markLiveForTest(_ ids: Set<String>) {
+        liveSessionIDs = ids
+        for agent in agents where !agent.isRunning { agent.liveElsewhere = agent.sessionID.map { ids.contains($0) } ?? false }
     }
 
     /// Pour les rendus PNG du self-test : un agent déjà rempli, sans programme derrière.
@@ -189,7 +268,9 @@ final class AgentManager: ObservableObject {
     var running: [AgentRunner] { agents.filter { $0.isRunning && ($0.light == .working || $0.light == .waiting) } }
 
     /// Les sessions qui appartiennent à Capri : leurs hooks sont ignorés (Capri a sa propre alerte).
-    func owns(sessionID: String) -> Bool { agents.contains { $0.sessionID == sessionID } }
+    /// Les sessions qu'un programme de Capri fait tourner en ce moment (leurs hooks sont ignorés,
+    /// Capri a sa propre alerte). Une session restaurée sans programme n'en fait pas partie.
+    func owns(sessionID: String) -> Bool { agents.contains { $0.sessionID == sessionID && $0.isRunning } }
 
     // MARK: Sessions externes
 
@@ -241,6 +322,12 @@ final class AgentManager: ObservableObject {
     }
 
     private func update(externals list: [[String: Any]]) {
+        liveSessionIDs = Set(list.compactMap { $0["sessionId"] as? String })
+        // Une session restaurée rouverte ailleurs (VS Code…) : lecture seule dans Capri.
+        for agent in agents where !agent.isRunning {
+            let live = agent.sessionID.map { liveSessionIDs.contains($0) } ?? false
+            if agent.liveElsewhere != live { agent.liveElsewhere = live }
+        }
         var result: [ExternalSession] = []
         for item in list {
             guard let session = item["sessionId"] as? String, !owns(sessionID: session) else { continue }

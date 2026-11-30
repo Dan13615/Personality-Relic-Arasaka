@@ -90,6 +90,10 @@ MainActor.assumeIsolated {
     if arguments.contains("--hub-selftest") {
         HubSelfTest.run()
     }
+    // `Capri --agents-restart-test <dépôt jetable>` : reprise des sessions après une relance (vrais agents).
+    if let index = arguments.firstIndex(of: "--agents-restart-test"), index + 1 < arguments.count {
+        AgentRestartTest.run(folder: arguments[index + 1])
+    }
     if arguments.contains("--voice-selftest") {
         VoiceSelfTest.run()
     }

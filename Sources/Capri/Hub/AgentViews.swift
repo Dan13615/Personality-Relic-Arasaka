@@ -15,6 +15,7 @@ struct AgentLightView: View {
         case .waiting: return Color(red: 1.0, green: 0.55, blue: 0.1)
         case .finished: return Theme.green
         case .idle: return Theme.dim
+        case .interrupted: return Color(red: 0.65, green: 0.45, blue: 1.0)
         case .error: return Color(red: 1.0, green: 0.25, blue: 0.3)
         }
     }
@@ -261,7 +262,29 @@ struct AgentProgressView: View {
 
     /// Session externe : lecture seule tant qu'elle tourne ; au repos, « Continuer ici » (une copie).
     @ViewBuilder private var bottomBar: some View {
-        if agent.isExternal && !agent.externalIdle {
+        if agent.liveElsewhere {
+            // Rouverte dans VS Code (ou ailleurs) : jamais deux programmes sur la même session.
+            HStack(spacing: 8) {
+                AgentLightView(light: .working)
+                Text("Rouverte ailleurs (VS Code…) · lecture seule ici").font(Theme.mono(11)).foregroundStyle(Theme.dim)
+                Spacer()
+                Button(action: onOpenVSCode) { Text("Ouvrir ↗").font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta) }
+                    .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+        } else if agent.light == .interrupted && !agent.isRunning {
+            VStack(spacing: 6) {
+                Button { onSend("Continue là où tu t'es arrêtée.") } label: {
+                    Text("▶ Reprendre").font(Theme.mono(11.5, .bold)).foregroundStyle(Theme.background)
+                        .padding(.horizontal, 14).padding(.vertical, 5)
+                        .background(Capsule().fill(AgentLightView.color(.interrupted)))
+                }
+                .buttonStyle(.plain)
+                .help("Relance la session là où elle s'était arrêtée (--resume)")
+                replyBar
+            }
+            .padding(.top, 6)
+        } else if agent.isExternal && !agent.externalIdle {
             HStack(spacing: 8) {
                 AgentLightView(light: agent.light)
                 Text("En cours dans \(agent.hostLabel ?? "une autre app") · lecture seule")

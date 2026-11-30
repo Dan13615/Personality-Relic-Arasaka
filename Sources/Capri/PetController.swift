@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import AVFoundation
 import Carbon.HIToolbox   // codes des touches pour le raccourci ⌃⌥V
 import SpriteKit
@@ -61,6 +62,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     private(set) lazy var agentManager = AgentManager { [unowned self] in self.settings }
     /// Le panneau des discussions, collé au bord droit de l'écran du bandeau.
     let sidePanel = SidePanelController()
+    private var sidePanelSubscription: AnyCancellable?
     /// Les alertes qui descendent du bandeau (agenda, réponses, sessions Claude).
     let alerts = RadarAlertController()
     private lazy var sessionAlerts = ClaudeSessionAlerts(hub: hub, alerts: alerts)
@@ -1263,6 +1265,26 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         radar.preferredScreenName = { [weak self] in self?.settings.radarScreen ?? "" }
         radar.onLaunch = { [weak self] repo in self?.openLauncher(for: repo) }
         radar.onOpenAgent = { [weak self] agent in self?.openProgress(agent) }
+        radar.onRemoveAgent = { [weak self] agent in
+            self?.sidePanel.remove(agent: agent)
+            self?.agentManager.remove(agent)
+        }
+        // Garder les sessions après une relance : les onglets ouverts sont enregistrés avec elles.
+        agentManager.tabState = { [weak self] in
+            guard let self else { return ([], nil) }
+            let open = self.sidePanel.model.tabs.compactMap { tab -> String? in
+                if case .agent(let agent) = tab, !agent.isExternal { return agent.sessionID }
+                return nil
+            }
+            var selected: String?
+            if case .agent(let agent)? = self.sidePanel.model.current { selected = agent.sessionID }
+            return (open, selected)
+        }
+        sidePanelSubscription = sidePanel.model.$tabs.combineLatest(sidePanel.model.$selected)
+            .sink { [weak self] _ in self?.agentManager.schedulePersist() }
+        let restored = agentManager.restore()
+        sidePanel.model.tabs = restored.tabs.map { .agent($0) }
+        sidePanel.model.selected = (restored.selected ?? restored.tabs.first).map { SideTab.agent($0).id }
         radar.onExternal = { [weak self] session in self?.openExternal(session) }
         sidePanel.screen = { [weak self] in self?.radar.screen ?? NSScreen.withMouse }
         radar.isPinned = { [weak self] in self?.sidePanel.isVisible ?? false }
@@ -1401,6 +1423,12 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
 
     /// La discussion d'un agent, dans le panneau de droite.
     func openProgress(_ agent: AgentRunner) {
+        // Session restaurée que VS Code a rouverte : on montre la session vivante (lecture seule).
+        if agent.liveElsewhere, let id = agent.sessionID,
+           let live = agentManager.externals.first(where: { $0.sessionID == id }) {
+            openExternal(live)
+            return
+        }
         alerts.dismiss(key: "agent:" + agent.id.uuidString)
         alerts.dismiss(key: "agent-perm:" + agent.id.uuidString)
         sidePanel.open(agent)

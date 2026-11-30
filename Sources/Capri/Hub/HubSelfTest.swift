@@ -123,6 +123,57 @@ enum HubSelfTest {
         check("plan : « accepter les modifs » passe en acceptEdits", planner.mode == "acceptEdits" && planner.pendingPermission == nil)
         check("transcript : résumé de la réponse VS Code",
               AgentRunner.answerSummary(#"Your questions have been answered: "A ?"="Oui", "B ?"="Rouge, Bleu". You can now"#) == "Oui · Rouge, Bleu")
+        // Sessions gardées après une relance (agents.json).
+        let storeDir = FileManager.default.temporaryDirectory.appendingPathComponent("capri-store-\(getpid())")
+        try? FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        let storeURL = storeDir.appendingPathComponent("agents.json")
+        let now = Date()
+        let kept = SavedAgent(sessionID: "s-1", folder: "/p/ped", workingDirectory: "/p/ped/.claude/worktrees/a", title: "Catalogue",
+                              model: "sonnet", effort: "high", mode: "auto", persona: true, newWorktree: true,
+                              createdAt: now.addingTimeInterval(-3600), lastActivity: now.addingTimeInterval(-60), state: "working",
+                              tabOpen: true, selected: true)
+        var old = kept
+        old.sessionID = "s-old"; old.lastActivity = now.addingTimeInterval(-8 * 24 * 3600)
+        AgentStore.save([kept, old], to: storeURL)
+        let back = AgentStore.load(from: storeURL, now: now)
+        check("agents.json : aller-retour fidèle (dates à la seconde)", back.count == 1 && back[0].sessionID == "s-1"
+              && back[0].mode == "auto" && back[0].tabOpen && abs(back[0].lastActivity.timeIntervalSince(kept.lastActivity)) < 1)
+        check("agents.json : au-delà de 7 jours, la session sort du hub", !back.contains { $0.sessionID == "s-old" })
+        try? Data("{ cassé".utf8).write(to: storeURL)
+        check("agents.json abîmé : aucune session, pas de plantage, fichier mis de côté",
+              AgentStore.load(from: storeURL).isEmpty && FileManager.default.fileExists(atPath: storeURL.path + ".abime"))
+        let restoredAgent = AgentRunner.restored(kept, transcript: [
+            ["type": "user", "message": ["content": "Fais le catalogue"]],
+            ["type": "assistant", "message": ["content": [["type": "tool_use", "id": "q", "name": "AskUserQuestion",
+                "input": ["questions": [["question": "Langue ?", "header": "Langue", "multiSelect": false, "options": [["label": "FR", "description": ""]]]]]]]]],
+            ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "q", "content": "The user did not answer the questions."]]]],
+        ])
+        check("restauration : travaillait à la fermeture → « interrompue »", restoredAgent.light == .interrupted && !restoredAgent.isRunning)
+        check("restauration : historique relu, question passée en lecture seule",
+              restoredAgent.entries.first?.kind == .prompt && restoredAgent.entries.contains { $0.kind == .question && $0.answer == "pas de réponse" }
+              && !restoredAgent.isPending(restoredAgent.entries.first { $0.kind == .question }?.id ?? ""))
+        check("restauration : réglages d'origine (dossier, mode, personnalité)",
+              restoredAgent.sessionID == "s-1" && restoredAgent.workingDirectory == "/p/ped/.claude/worktrees/a"
+              && restoredAgent.mode == "auto" && restoredAgent.usePersona && restoredAgent.options.model == "sonnet")
+        check("restauration : rangée sous son worktree dans l'arbre",
+              RadarTree.deepest(restoredAgent.workingDirectory, among: ["/p/ped", "/p/ped/.claude/worktrees/a"]) == "/p/ped/.claude/worktrees/a")
+        var resumeOptions = restoredAgent.options
+        resumeOptions.mode = restoredAgent.mode
+        let resumeArgs = AgentRunner.arguments(options: resumeOptions, title: "Catalogue", context: "C", worktreeName: nil, resume: "s-1")
+        check("reprise : --resume sans --fork-session, mêmes réglages, autorisations stdio",
+              resumeArgs.contains("--resume") && !resumeArgs.contains("--fork-session") && resumeArgs.contains("sonnet")
+              && resumeArgs.contains("high") && resumeArgs.contains("auto") && resumeArgs.contains("stdio") && !resumeArgs.contains("--worktree"))
+        check("états : working/waiting → interrompue, error → rouge, finished → gris",
+              AgentLight.restored("waiting") == .interrupted && AgentLight.restored("error") == .error && AgentLight.restored("finished") == .idle)
+        let guardManager = AgentManager { CapriSettings() }
+        guardManager.storeURL = storeURL
+        guardManager.adoptForPreview(restoredAgent)
+        guardManager.markLiveForTest(["s-1"])
+        guardManager.send("coucou", to: restoredAgent)
+        check("rouverte dans VS Code : lecture seule, rien n'est envoyé", restoredAgent.liveElsewhere && !restoredAgent.isRunning
+              && !restoredAgent.entries.contains { $0.kind == .prompt && $0.text == "coucou" })
+        try? FileManager.default.removeItem(at: storeDir)
+
         // L'arbre du hub : chaque session sous la ligne la plus précise.
         let treePaths = ["/p/ped", "/p/ped/.claude/worktrees/a", "/p/ped/.claude/worktrees/b", "/p/launcher", "/p/launcher/SHREK"]
         let placed = RadarTree.place([("s1", "/p/ped"), ("s2", "/p/ped/.claude/worktrees/a"), ("s3", "/p/ped/.claude/worktrees/b/src"),
@@ -402,6 +453,14 @@ enum HubSelfTest {
                                 options: AgentOptions(), title: "Tests du moteur de talents")
         other.apply(["type": "result", "subtype": "success", "result": "ok", "duration_ms": 1000.0])
         agents.adoptForPreview(other)
+        // Une session restaurée « interrompue » (après une relance), sous Capri.
+        let resumed = AgentRunner.restored(SavedAgent(sessionID: "r", folder: project + "/Capri", workingDirectory: project + "/Capri",
+                                                      title: "Catalogue Origin", model: "", effort: "", mode: "auto", persona: true,
+                                                      newWorktree: false, createdAt: Date(), lastActivity: Date(), state: "working",
+                                                      tabOpen: true, selected: false),
+                                           transcript: [["type": "user", "message": ["content": "Fais le catalogue figé des états Origin"]],
+                                                        ["type": "assistant", "message": ["content": [["type": "text", "text": "## Ce que j'ai lu\n- les **statuts** Origin\n- le callback de production"]]]]])
+        agents.adoptForPreview(resumed)
         save("radar-replie-avec-session.png")
         state.expanded = true
         save("radar-deplie.png")
@@ -412,7 +471,7 @@ enum HubSelfTest {
         MarkdownText.renderingForPNG = true
         // Le panneau de droite (1/4 de la largeur, toute la hauteur) sur les deux écrans.
         let side = SidePanelModel()
-        side.tabs = [.agent(demo), .agent(other), .draft(launcher)]
+        side.tabs = [.agent(demo), .agent(other), .agent(resumed), .draft(launcher)]
         side.selected = SideTab.agent(demo).id
         for (name, visible) in [("macbook", CGRect(x: 0, y: 0, width: 1800, height: 1130)), ("m27", CGRect(x: -372, y: 1169, width: 2560, height: 1415))] {
             let frame = SidePanelController.frame(for: visible)
@@ -431,6 +490,8 @@ enum HubSelfTest {
             "input": ["plan": "## Plan\n1. Écrire `states.ts`\n2. Ajouter les **libellés** i18n\n3. Lancer les tests"]]])
         png(AgentProgressView(agent: cards, onSend: { _ in }, onStop: {}, onClose: {}, onOpenVSCode: {}, onTerminal: {}, onRemove: {}, rendering: true)
             .frame(width: 460, height: 900).background(Theme.background), "cartes-question-plan.png")
+        side.selected = SideTab.agent(resumed).id
+        png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: 450, height: 700), "onglet-restaure.png")
         side.selected = SideTab.draft(launcher).id
         let small = SidePanelController.frame(for: CGRect(x: 0, y: 0, width: 1800, height: 1130))
         png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: small.width, height: small.height),

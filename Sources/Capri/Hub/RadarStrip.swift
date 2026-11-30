@@ -104,6 +104,8 @@ final class RadarStripController {
     var onOpenAgent: (AgentRunner) -> Void = { _ in }
     /// Clic sur une session externe : sa fenêtre VS Code devant.
     var onExternal: (ExternalSession) -> Void = { _ in }
+    /// « Retirer du hub » une session de Capri.
+    var onRemoveAgent: (AgentRunner) -> Void = { _ in }
 
     init(hub: Hub, agents: AgentManager) {
         self.hub = hub
@@ -251,6 +253,7 @@ final class RadarStripController {
                                       log.notice("Encart : clic sur la session \(session.name, privacy: .public)")
                                       self?.onExternal(session)
                                   },
+                                  onRemoveAgent: { [weak self] agent in self?.onRemoveAgent(agent) },
                                   onSize: { [weak self] size in self?.contentSized(size) },
                                   onCapri: { [weak self] in self?.state.expanded.toggle(); self?.onCapri() },
                                   onMenu: { [weak self] in self?.popUpMenu(at: nil, in: nil) },
@@ -403,6 +406,7 @@ struct RadarStripView: View {
     var onLaunch: (GitRepoInfo) -> Void = { _ in }
     var onOpenAgent: (AgentRunner) -> Void = { _ in }
     var onExternal: (ExternalSession) -> Void = { _ in }
+    var onRemoveAgent: (AgentRunner) -> Void = { _ in }
     var onSize: (CGSize) -> Void
     var onCapri: () -> Void = {}
     var onMenu: () -> Void = {}
@@ -427,7 +431,7 @@ struct RadarStripView: View {
     private var sessions: [RadarSession] {
         let repos = windows.flatMap { $0.window.groups.flatMap(\.all) }
         let frontPaths = Set(frontWindow?.groups.flatMap { $0.all.map(\.path) } ?? [])
-        let mine = agents.agents.map { agent in
+        let mine = agents.agents.filter { !$0.liveElsewhere }.map { agent in
             // Son vrai dossier de travail (le worktree, s'il en a créé un) : l'arbre le range sous la bonne ligne.
             let place = RadarTree.deepest(agent.workingDirectory, among: repos.map(\.path)).flatMap { p in repos.first { $0.path == p } }
             return RadarSession(id: agent.id.uuidString, light: agent.light, title: agent.title,
@@ -611,19 +615,8 @@ struct RadarStripView: View {
 
     /// Une session dans l'arbre : sa lumière, son titre, son étiquette (capri, vscode, terminal…).
     private func sessionRow(_ session: RadarSession, indent: String) -> some View {
-        Button { open(session) } label: {
-            HStack(spacing: 5) {
-                Text(indent + "↳").foregroundStyle(Theme.dim)
-                AgentLightView(light: session.light)
-                Text(session.title).foregroundStyle(session.light == .idle ? Theme.dim : Theme.text)
-                    .lineLimit(1).frame(maxWidth: 280, alignment: .leading)
-                Text(tag(session)).font(Theme.mono(9)).foregroundStyle(Theme.dim)
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(session.folder)
+        SessionRowView(session: session, indent: indent, tag: tag(session), onOpen: { open(session) },
+                       onRemove: session.agent.map { agent in { onRemoveAgent(agent) } })
     }
 
     private func tag(_ session: RadarSession) -> String {
@@ -655,5 +648,41 @@ struct RadarStripView: View {
                 .buttonStyle(.plain)
                 .help("Mettre la fenêtre VS Code devant")
         }
+    }
+}
+
+
+/// Une session dans l'arbre : clic = sa discussion ; au survol, ✕ « Retirer du hub » (sessions de Capri).
+struct SessionRowView: View {
+    let session: RadarSession
+    let indent: String
+    let tag: String
+    var onOpen: () -> Void
+    var onRemove: (() -> Void)?
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button(action: onOpen) {
+                HStack(spacing: 5) {
+                    Text(indent + "↳").foregroundStyle(Theme.dim)
+                    AgentLightView(light: session.light)
+                    Text(session.title).foregroundStyle(session.light == .idle ? Theme.dim : Theme.text)
+                        .lineLimit(1).frame(maxWidth: 280, alignment: .leading)
+                    Text(session.light == .interrupted ? "interrompue" : tag).font(Theme.mono(9))
+                        .foregroundStyle(session.light == .interrupted ? AgentLightView.color(.interrupted) : Theme.dim)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(session.folder)
+            if let onRemove, hovering {
+                Button(action: onRemove) { Text("✕").foregroundStyle(Theme.dim) }
+                    .buttonStyle(.plain)
+                    .help("Retirer du hub (la session reste reprenable dans VS Code)")
+            }
+        }
+        .onHover { hovering = $0 }
     }
 }
