@@ -411,6 +411,34 @@ n'écrit dans tes dépôts (`GIT_OPTIONAL_LOCKS=0`, jamais de fetch ni de checko
 
 On l'allume ou l'éteint avec « Radar » dans le menu de Capri (réglage `radar` de settings.json).
 
+**Radar allumé = Capri cachée.** L'avatar disparaît (son affichage et sa machine à états se
+mettent en pause : zéro calcul). La pastille « CAPRI » à gauche de chaque bandeau la remplace :
+un clic ouvre la discussion juste sous le bandeau de cet écran, « ⋯ » ou un clic droit ouvre son
+menu habituel (avec « Radar » pour la faire revenir). ⌃⌥C et ⌃⌥V marchent toujours, et une carte
+d'autorisation (dev, connecteurs) ouvre la bulle sous le bandeau. Radar éteint : tout redevient
+comme avant.
+
+**Les alertes descendent du bandeau**, sur l'écran de la souris (la plus récente en haut, 3 au
+plus, les autres attendent) :
+- rappel d'agenda (OK / Dans 5 min / Ouvrir, fermeture seule après 10 min, rien pour un événement
+  commencé depuis plus de 15 min) ;
+- « Capri a répondu » quand sa réponse arrive bulle fermée ;
+- « Claude a fini · dépôt (branche) » quand une session Claude Code (VS Code, terminal, arrière-plan…)
+  termine son tour, avec le début de sa réponse ; « Claude attend ta permission · dépôt » quand elle
+  attend ton accord. « Ouvrir » met devant la fenêtre VS Code de la session (ou le terminal). Rien
+  si tu regardes déjà cette fenêtre. Ces alertes sont sur l'écran de la fenêtre VS Code concernée.
+
+**Suivre mes sessions Claude** (menu, activé par défaut) ajoute dans `~/.claude/settings.json`
+deux hooks `Stop` et `Notification` (`"async": true` : Claude n'attend pas). Ils appellent un petit
+script autonome, `~/Library/Application Support/Capri/claude-hook.sh`, qui transmet l'événement à
+Capri par la socket `hooks.sock`, et sort aussitôt sans rien dire si Capri est fermée. Le fichier
+d'origine est gardé dans `~/.claude/settings.json.bak-capri` ; décocher le menu retire exactement
+ces deux entrées. Le cerveau de Capri lance `claude` avec `--setting-sources ""` : ses propres
+réponses ne déclenchent pas ces hooks.
+
+Pour tester sans toucher à ton agenda : `{"op":"debug-alert"}` sur la socket `capri.sock` affiche
+un faux rappel, `{"op":"debug-alerts"}` liste les alertes et le dernier hook reçu.
+
 **Autorisation d'Accessibilité.** Pour lire le titre et la position des fenêtres de VS Code (et
 les mettre devant), macOS exige l'autorisation d'Accessibilité. Capri la demande une seule fois,
 quand le radar s'allume ; tant qu'elle manque, le bandeau affiche « Autorise Capri dans Réglages >
@@ -496,6 +524,9 @@ Capri/
     │   ├── GitWatcher.swift      # git en lecture seule + FSEvents, regroupe worktrees et sous-modules
     │   ├── Hub.swift             # range tout par écran → fenêtre → dépôt
     │   ├── RadarStrip.swift      # le bandeau néon, une fenêtre par écran
+    │   ├── RadarAlerts.swift     # la pile d'alertes sous le bandeau
+    │   ├── ClaudeHooks.swift     # hooks Claude Code : installation, script relais, socket
+    │   ├── SessionAlerts.swift   # événement de hook → alerte « Claude a fini »
     │   └── HubSelfTest.swift     # --hub-selftest
     └── Resources/
         ├── Sprites/
