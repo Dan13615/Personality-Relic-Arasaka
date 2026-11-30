@@ -30,6 +30,12 @@ final class RadarPanel: NSPanel {
 ///   fenêtre n'a pas le focus (c'est toujours le cas ici).
 final class RadarHostingView<Content: View>: NSHostingView<Content> {
     var onHover: (Bool) -> Void = { _ in }
+    /// Clic droit (ou ctrl+clic) n'importe où sur le bandeau : le menu de Capri.
+    var onMenu: (NSEvent, NSView) -> Void = { _, _ in }
+    override func rightMouseDown(with event: NSEvent) { onMenu(event, self) }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { onMenu(event, self) } else { super.mouseDown(with: event) }
+    }
     private var area: NSTrackingArea?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -71,6 +77,12 @@ final class RadarStripController {
     private var subscriptions: Set<AnyCancellable> = []
     private var observers: [NSObjectProtocol] = []
     private(set) var isRunning = false
+    /// Clic sur la pastille « Capri » d'un écran : ouvrir/fermer la discussion sous ce bandeau.
+    var onCapri: (CGDirectDisplayID) -> Void = { _ in }
+    /// Le menu habituel de Capri (clic droit sur le bandeau, ou bouton ⋯).
+    var menuProvider: () -> NSMenu? = { nil }
+    /// Le bandeau a bougé ou changé de taille : les alertes et la bulle accrochées dessous suivent.
+    var onLayout: () -> Void = {}
 
     init(hub: Hub) {
         self.hub = hub
@@ -137,10 +149,13 @@ final class RadarStripController {
                 let panel = RadarPanel()
                 let view = RadarStripView(hub: hub, state: state,
                                           onRaise: { [weak self] window in self?.hub.raise(window) },
-                                          onSize: { [weak self] size in self?.contentSized(size, screen: id) })
+                                          onSize: { [weak self] size in self?.contentSized(size, screen: id) },
+                                          onCapri: { [weak self] in self?.onCapri(id) },
+                                          onMenu: { [weak self] in self?.popUpMenu(at: nil, in: nil) })
                 let host = RadarHostingView(rootView: view)
                 host.sizingOptions = []   // c'est nous qui donnons sa taille à la fenêtre
                 host.onHover = { [weak self] inside in self?.hover(inside, screen: id) }
+                host.onMenu = { [weak self] event, view in self?.popUpMenu(at: event, in: view) }
                 panel.contentView = host
                 strips[id] = (panel, state, host)
             }
@@ -152,15 +167,10 @@ final class RadarStripController {
     private func updateVisibility() {
         guard isRunning else { return }
         for (id, strip) in strips {
-            let hasWindows = !(hub.screens.first { $0.id == id }?.windows.isEmpty ?? true)
-            let show = hub.trusted ? hasWindows : strip.state.isPrimary
-            if show {
-                place(id)
-                if !strip.panel.isVisible { strip.panel.orderFrontRegardless() }
-            } else {
-                strip.panel.orderOut(nil)
-                strip.state.expanded = false
-            }
+            // Le bandeau est toujours là quand le radar est allumé : sa pastille « Capri » remplace
+            // l'avatar (discussion, menu), même sur un écran sans VS Code.
+            place(id)
+            if !strip.panel.isVisible { strip.panel.orderFrontRegardless() }
         }
     }
 
@@ -182,7 +192,28 @@ final class RadarStripController {
         let top = screen.visibleFrame.maxY
         let frame = NSRect(x: (screen.frame.midX - size.width / 2).rounded(), y: (top - size.height).rounded(),
                            width: size.width.rounded(.up), height: size.height.rounded(.up))
-        if strip.panel.frame != frame { strip.panel.setFrame(frame, display: true) }
+        if strip.panel.frame != frame {
+            strip.panel.setFrame(frame, display: true)
+            onLayout()
+        }
+    }
+
+    /// Le point sous le bandeau REPLIÉ d'un écran : la bulle et les alertes s'y accrochent.
+    /// On part du haut (8 points de marge pour le halo, puis 26 de pastille) : quand le bandeau se
+    /// déplie au survol, il passe par-dessus un moment, mais la bulle ne saute pas pendant que tu tapes.
+    func anchor(for id: CGDirectDisplayID) -> CGPoint? {
+        guard isRunning, let strip = strips[id], strip.panel.isVisible else { return nil }
+        return CGPoint(x: strip.panel.frame.midX, y: strip.panel.frame.maxY - 8 - 26)
+    }
+
+    /// Affiche le menu de Capri sous la souris.
+    private func popUpMenu(at event: NSEvent?, in view: NSView?) {
+        guard let menu = menuProvider() else { return }
+        if let event, let view {
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+        } else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
     }
 
     /// Survol : on déplie tout de suite, on replie un peu après la sortie (sinon le bandeau
@@ -220,6 +251,8 @@ struct RadarStripView: View {
     @ObservedObject var state: RadarStripState
     var onRaise: (RadarWindow) -> Void
     var onSize: (CGSize) -> Void
+    var onCapri: () -> Void = {}
+    var onMenu: () -> Void = {}
 
     private var windows: [RadarWindow] { hub.screens.first { $0.id == state.screenID }?.windows ?? [] }
 
@@ -231,8 +264,38 @@ struct RadarStripView: View {
     }
 
     @ViewBuilder private var content: some View {
+        HStack(alignment: .top, spacing: 6) {
+            capriPill
+            radarContent
+        }
+    }
+
+    /// La pastille « Capri » : elle remplace l'avatar quand le radar est allumé.
+    /// Clic = discussion sous le bandeau ; ⋯ (ou clic droit) = son menu.
+    private var capriPill: some View {
+        HStack(spacing: 4) {
+            Button(action: onCapri) {
+                HStack(spacing: 5) {
+                    Circle().fill(Theme.green).frame(width: 6, height: 6).shadow(color: Theme.green, radius: 3)
+                    Text("CAPRI").font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Discuter avec Capri (⌃⌥C)")
+            Button(action: onMenu) {
+                Text("⋯").font(Theme.mono(12, .bold)).foregroundStyle(Theme.dim).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Le menu de Capri")
+        }
+        .padding(.horizontal, 10).frame(height: 24)
+        .background(NeonPillBackground(radius: 12))
+    }
+
+    @ViewBuilder private var radarContent: some View {
         if !hub.trusted {
-            permissionPill
+            if state.isPrimary { permissionPill }
         } else if state.expanded {
             expandedView
         } else {

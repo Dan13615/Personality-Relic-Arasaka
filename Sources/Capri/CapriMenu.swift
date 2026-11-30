@@ -108,6 +108,10 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         radar.state = controller.settings.radar ? .on : .off
         radar.toolTip = "Bandeau en haut de chaque écran : fenêtres VS Code, dépôts, branches et worktrees"
         menu.addItem(radar)
+        let hooks = item("Suivre mes sessions Claude", #selector(toggleClaudeHooks))
+        hooks.state = controller.settings.claudeHooks ? .on : .off
+        hooks.toolTip = "Alerte quand une session Claude Code (VS Code, terminal…) a fini ou attend ta permission"
+        menu.addItem(hooks)
         menu.addItem(.separator())
 
         let calmTitle = controller.machine.isCalm ? "Reprendre" : "Rester tranquille"
@@ -287,6 +291,7 @@ final class CapriMenu: NSObject, NSMenuDelegate {
     @objc private func editPersona() { controller.editPersona() }
     @objc private func toggleCalm() { controller.toggleCalm() }
     @objc private func toggleRadar() { controller.toggleRadar() }
+    @objc private func toggleClaudeHooks() { controller.toggleClaudeHooks() }
 
     /// « Modèle Claude » et « Effort » : la liste vient de ton programme `claude`, rien n'est écrit en dur.
     private func addClaudeItems(to menu: NSMenu) {

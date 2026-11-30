@@ -57,6 +57,14 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     /// Le hub rassemble fenêtres VS Code, verrous IDE et état git ; le radar l'affiche en haut des écrans.
     let hub = Hub()
     private(set) lazy var radar = RadarStripController(hub: hub)
+    /// Les alertes qui descendent du bandeau (agenda, réponses, sessions Claude).
+    let alerts = RadarAlertController()
+    private lazy var sessionAlerts = ClaudeSessionAlerts(hub: hub, alerts: alerts)
+    private var hookServer: HookSocketServer?
+    /// L'écran où la bulle a été ouverte en mode radar.
+    private var chatScreenID: CGDirectDisplayID?
+    /// Mode radar : l'avatar est caché, le bandeau et ses alertes le remplacent.
+    var radarMode: Bool { settings.radar }
 
     /// Fournit le menu (clic droit). C'est `CapriMenu` qui le construit.
     var menuProvider: (() -> NSMenu)?
@@ -145,7 +153,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             log.notice("Fenêtre passée sur l'écran \(now.localizedName, privacy: .public) (×\(now.backingScaleFactor), \(now.maximumFramesPerSecond) Hz)")
         }
         // Les bulles suivent Capri quand elle bouge (par exemple quand on la traîne).
-        if chat.isOpen { chat.place(near: spriteRect, on: screen) }
+        if chat.isOpen, !radarMode { chat.place(near: spriteRect, on: screen) }
         speech.follow(sprite: spriteRect, on: screen)
         notificationWindow.follow(sprite: spriteRect, on: screen)
     }
@@ -201,7 +209,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         setUpChat()
         setUpPowers()
         machine.start()
-        if settings.radar { radar.start() }
+        setUpRadar()
         log.notice("Capri démarrée (taille \(self.size.rawValue, privacy: .public))")
     }
 
@@ -432,7 +440,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         default: fps = 12            // assise, accoudée… : la respiration n'a pas besoin de plus
         }
         view.preferredFramesPerSecond = fps
-        let paused = sleepRenderingPaused || isOccluded
+        let paused = sleepRenderingPaused || isOccluded || radarMode
         if view.isPaused != paused {
             view.isPaused = paused
             lastFrameTime = nil
@@ -442,6 +450,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     // MARK: - Souris
 
     private func isOverCapri(_ screenPoint: NSPoint) -> Bool {
+        guard !radarMode else { return false }   // cachée : elle ne capte plus la souris
         let point = CGPoint(x: screenPoint.x - panel.frame.minX, y: screenPoint.y - panel.frame.minY)
         return scene.isOpaque(at: point)
     }
@@ -507,7 +516,15 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     private func setUpChat() {
         chat.model.onThinking = { [weak self] in self?.machine.startThinking() }
         chat.model.onMood = { [weak self] mood in self?.machine.emote(mood.pose) }
-        chat.model.onReplyEnded = { [weak self] in self?.machine.replyEnded() }
+        chat.model.onReplyEnded = { [weak self] in
+            self?.machine.replyEnded()
+            self?.replyEndedWhileClosed()
+        }
+        // Mode radar : une carte d'autorisation attend ta réponse → la bulle s'ouvre sous le bandeau.
+        chat.model.onNeedsAnswer = { [weak self] in
+            guard let self, self.radarMode, !self.chat.isOpen else { return }
+            self.toggleChat()
+        }
         chat.model.registry = registry
         // Sa voix : la synthèse vocale, branchée sur la vraie bulle seulement.
         let speaker = SpeechOut()
@@ -577,13 +594,25 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         }
     }
 
-    func toggleChat() {
+    func toggleChat() { toggleChat(on: nil) }
+
+    /// `screenID` : l'écran dont on a cliqué la pastille « Capri » (mode radar).
+    func toggleChat(on screenID: CGDirectDisplayID?) {
         if chat.isOpen {
             chat.close()
+            alerts.relayout()
         } else {
             speech.hide()
             machine.chatOpened()
-            chat.open(near: spriteRect, on: screen)
+            if radarMode, let (point, target) = radarChatAnchor(screenID) {
+                chat.open(below: point, on: target)
+                chatScreenID = target.displayID
+                // La réponse est sous tes yeux : plus besoin de l'alerte « Capri a répondu ».
+                for alert in alerts.all where alert.label == "réponse" { alerts.dismiss(alert.id) }
+                alerts.relayout()
+            } else {
+                chat.open(near: spriteRect, on: screen)
+            }
             // Cerveau local : on charge le modèle en mémoire dès l'ouverture, pour gagner du temps.
             if activeBrain is OllamaBrain, !settings.ollamaModel.isEmpty { OllamaBrain.preload(settings.ollamaModel) }
         }
@@ -791,6 +820,23 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             let rep = NSBitmapImageRep(cgImage: image)
             let ok = (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))) != nil
             send(["ok": ok, "skin": library.skin.rawValue, "pose": scene.currentPose.rawValue, "clip": scene.currentClip3D ?? "-"])
+        case "debug-alert":
+            // Test : une fausse alerte d'agenda (rien n'est créé dans ton agenda), par le vrai chemin.
+            let minutes = request["minutes"] as? Double ?? 5
+            let fake = EventNotification(key: "test-\(UUID().uuidString)", eventID: nil,
+                                         title: request["title"] as? String ?? "Test du radar",
+                                         start: Date().addingTimeInterval(minutes * 60), location: nil, notes: nil,
+                                         isAllDay: false, isCapriReminder: false)
+            enqueue(fake)
+            send(["ok": true, "radar": radarMode, "alerts": alerts.all.map(\.title)])
+        case "debug-alerts":
+            // Test : les alertes affichées ou en attente, et le dernier événement de hook reçu.
+            send(["alerts": alerts.all.map { ["label": $0.label, "title": $0.title, "text": $0.text] },
+                  "lastHook": sessionAlerts.lastEvent, "radar": radarMode, "petVisible": panel.isVisible,
+                  "paused": view.isPaused, "hooksInstalled": ClaudeHooks.isInstalled])
+        case "debug-dismiss-alerts":
+            for alert in alerts.all { alerts.dismiss(alert.id) }
+            send(["ok": true])
         case "debug-state":
             send(["state": String(describing: machine.state), "feet": [feet.x, feet.y],
                   "window": NSStringFromRect(panel.frame), "screen": panel.screen?.localizedName ?? "?",
@@ -897,6 +943,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             ])
             return
         }
+        if radarMode { showCalendarAlert(notification); return }
         notificationQueue.append(notification)
         presentNextNotification()
     }
@@ -1007,7 +1054,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
 
     /// Affiche une réplique « maison » au-dessus d'elle (pas pendant une discussion).
     private func say(_ event: LocalLines.Event) {
-        guard !chat.isOpen else { return }
+        guard !chat.isOpen, !radarMode else { return }
         speech.say(LocalLines.random(for: event), above: spriteRect, on: screen)
     }
 
@@ -1059,9 +1106,117 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
 
     /// Menu « Radar » : allume ou éteint le bandeau des fenêtres VS Code (réglage gardé).
     func toggleRadar() {
+        let wasOpen = chat.isOpen
+        if wasOpen { chat.close() }
         settings.radar.toggle()
         settings.save()
         if settings.radar { radar.start() } else { radar.stop() }
+        applyRadarMode()
+        if wasOpen { toggleChat() }   // la bulle se rouvre au bon endroit (sous le radar, ou sur Capri)
+    }
+
+    /// Menu « Suivre mes sessions Claude » : installe ou retire les hooks (réglage gardé).
+    func toggleClaudeHooks() {
+        settings.claudeHooks.toggle()
+        settings.save()
+        applyClaudeHooks()
+    }
+
+    // MARK: - Mode radar
+
+    private func setUpRadar() {
+        alerts.anchor = { [weak self] id in self?.radar.anchor(for: id) }
+        alerts.avoid = { [weak self] id in
+            guard let self, self.chat.isOpen, self.radarMode, self.chatScreenID == id else { return nil }
+            return self.chat.frame
+        }
+        radar.onCapri = { [weak self] id in self?.toggleChat(on: id) }
+        radar.menuProvider = { [weak self] in self?.menuProvider?() }
+        radar.onLayout = { [weak self] in self?.radarLayoutChanged() }
+        if settings.radar { radar.start() }
+        applyRadarMode()
+        applyClaudeHooks()
+    }
+
+    /// Radar allumé : Capri disparaît, son affichage et sa machine à états se mettent en pause.
+    /// Radar éteint : elle revient exactement comme avant.
+    private func applyRadarMode() {
+        if radarMode {
+            // Une notification « à l'ancienne » (Capri téléportée) en cours : elle passe sous le radar.
+            if let pending = currentNotification {
+                notificationWindow.hide()
+                currentNotification = nil
+                notificationQueue.insert(pending, at: 0)
+                machine.notificationDone()
+            }
+            speech.hide()
+            panel.orderOut(nil)
+            for notification in notificationQueue { showCalendarAlert(notification) }
+            notificationQueue.removeAll()
+        } else {
+            panel.orderFrontRegardless()
+            ensureOnScreen(reason: "radar éteint")
+        }
+        updateRendering()
+        log.notice("Mode radar : \(self.radarMode ? "oui (avatar caché)" : "non", privacy: .public)")
+    }
+
+    private func applyClaudeHooks() {
+        if settings.claudeHooks {
+            if hookServer == nil {
+                let server = HookSocketServer { [weak self] event, ppid in self?.sessionAlerts.handle(event, ppid: ppid) }
+                server.start()
+                hookServer = server
+            }
+            do { try ClaudeHooks.install() } catch {
+                log.error("Hooks Claude : \(error.localizedDescription, privacy: .public)")
+                alerts.push(RadarAlert(label: "erreur", title: "Hooks Claude non installés", text: error.localizedDescription,
+                                       actions: [RadarAlert.Action(title: "OK") {}]), on: NSScreen.withMouse ?? screen)
+            }
+        } else {
+            hookServer?.stop()
+            hookServer = nil
+            do { try ClaudeHooks.uninstall() } catch {
+                log.error("Retrait des hooks Claude : \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Le bandeau a bougé : la bulle (si elle est ouverte sous le radar) et les alertes suivent.
+    private func radarLayoutChanged() {
+        if radarMode, chat.isOpen, let (point, target) = radarChatAnchor(chatScreenID) { chat.place(below: point, on: target) }
+        alerts.relayout()
+    }
+
+    /// Où accrocher la bulle sur un écran : sous le bandeau, sinon en haut au centre.
+    private func radarChatAnchor(_ id: CGDirectDisplayID?) -> (CGPoint, NSScreen)? {
+        let target = id.flatMap { id in NSScreen.screens.first { $0.displayID == id } } ?? NSScreen.withMouse
+        guard let target else { return nil }
+        let point = radar.anchor(for: target.displayID) ?? CGPoint(x: target.frame.midX, y: target.visibleFrame.maxY - 4)
+        return (point, target)
+    }
+
+    /// Agenda en mode radar : une alerte sous le bandeau de l'écran de la souris (mêmes boutons).
+    private func showCalendarAlert(_ notification: EventNotification) {
+        guard Date().timeIntervalSince(notification.start) <= 15 * 60 else { return }   // périmée
+        let time = notification.isAllDay ? "aujourd'hui" : "à " + CalendarService.french(notification.start, withDay: false)
+        alerts.push(RadarAlert(key: "cal:" + notification.key, label: "rappel", title: notification.title,
+                               text: LocalLines.notification(notification), time: time, actions: [
+                                   RadarAlert.Action(title: "OK", isPrimary: true) {},
+                                   RadarAlert.Action(title: "Dans 5 min") { [weak self] in self?.snooze(notification) },
+                                   RadarAlert.Action(title: "Ouvrir") { [weak self] in self?.openEvent(notification) },
+                               ], autoClose: 600), on: NSScreen.withMouse ?? screen)
+    }
+
+    /// Mode radar : Capri a fini de répondre pendant que la bulle était fermée.
+    private func replyEndedWhileClosed() {
+        guard radarMode, !chat.isOpen,
+              let last = chat.model.messages.last(where: { $0.role == .capri }), !last.text.isEmpty else { return }
+        alerts.push(RadarAlert(key: "reply:" + last.id.uuidString, label: "réponse", title: "Capri a répondu",
+                               text: ClaudeSessionAlerts.excerpt(last.text, limit: 220), time: ClaudeSessionAlerts.clock(),
+                               actions: [RadarAlert.Action(title: "Ouvrir", isPrimary: true) { [weak self] in
+                                   if self?.chat.isOpen == false { self?.toggleChat() }
+                               }]), on: NSScreen.withMouse ?? screen)
     }
 
     func toggleCalm() {
@@ -1093,7 +1248,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         size = newSize
         PetSize.saved = newSize
         applySize()
-        if chat.isOpen { chat.place(near: spriteRect, on: screen) }
+        if chat.isOpen, !radarMode { chat.place(near: spriteRect, on: screen) }
     }
 
     // MARK: - Événements système
@@ -1172,7 +1327,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.view.isPaused && !self.sleepRenderingPaused {
+                if self.view.isPaused && !self.sleepRenderingPaused && !self.radarMode {
                     // Affichage en pause alors qu'elle ne dort pas (fenêtre cachée ou hors de tout écran) :
                     // la boucle d'animation ne tourne plus, donc on fait avancer les choses ici.
                     self.machine.update()

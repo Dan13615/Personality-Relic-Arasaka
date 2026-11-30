@@ -37,7 +37,7 @@ final class Hub: ObservableObject {
 
     let windowWatcher = WindowWatcher()
     let gitWatcher = GitWatcher()
-    private var windows: [VSCodeWindow] = []
+    private(set) var windows: [VSCodeWindow] = []
     private var git = GitSnapshot()
     private(set) var isRunning = false
 
@@ -128,6 +128,18 @@ final class Hub: ObservableObject {
         return RadarWindow(window: window, primary: primary, groups: groups, openPaths: open)
     }
 
+    /// L'écran d'une fenêtre VS Code.
+    func screen(of window: VSCodeWindow) -> NSScreen? {
+        guard let primary = NSScreen.screens.first else { return nil }
+        return Self.screen(for: WindowWatcher.cocoaFrame(fromAX: window.axFrame, primaryScreenHeight: primary.frame.height),
+                           among: NSScreen.screens)
+    }
+
+    /// La fenêtre VS Code qui contient un dossier (le cwd d'une session Claude), la plus précise.
+    func window(containing path: String) -> VSCodeWindow? {
+        windows.compactMap { w in w.matchLength(for: path).map { (w, $0) } }.max { $0.1 < $1.1 }?.0
+    }
+
     /// L'écran qui contient la plus grande partie de la fenêtre.
     static func screen(for frame: CGRect, among screens: [NSScreen]) -> NSScreen? {
         let best = screens.max { area($0.frame.intersection(frame)) < area($1.frame.intersection(frame)) }
@@ -139,6 +151,12 @@ final class Hub: ObservableObject {
 }
 
 extension NSScreen {
+    /// L'écran où se trouve la souris (sinon le principal).
+    static var withMouse: NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? screens.first
+    }
+
     /// Le numéro de l'écran pour macOS (stable tant qu'il reste branché).
     var displayID: CGDirectDisplayID {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0

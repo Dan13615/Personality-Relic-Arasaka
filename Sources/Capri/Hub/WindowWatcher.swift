@@ -12,6 +12,14 @@ struct VSCodeWindow: Equatable, Identifiable {
     let axFrame: CGRect
     /// Les dossiers ouverts dans cette fenêtre (un seul, ou plusieurs pour un espace de travail).
     let folders: [String]
+    /// La fenêtre active de VS Code (celle qui a le clavier quand VS Code est au premier plan).
+    var isFocused = false
+
+    /// Ce dossier (le cwd d'une session Claude) est-il dans cette fenêtre ? Renvoie la longueur
+    /// du dossier qui le contient (le plus précis gagne), ou `nil`.
+    func matchLength(for path: String) -> Int? {
+        folders.filter { path == $0 || path.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }.map(\.count).max()
+    }
 }
 
 /// Lit les fenêtres de VS Code grâce à l'API d'Accessibilité de macOS.
@@ -101,12 +109,13 @@ final class WindowWatcher {
     /// Lit maintenant les fenêtres de VS Code (il faut l'autorisation d'Accessibilité).
     static func readWindows() -> [(window: VSCodeWindow, element: AXUIElement)] {
         let locks = IDELock.readAll()
-        var raw: [(id: String, pid: pid_t, title: String, frame: CGRect, element: AXUIElement)] = []
+        var raw: [(id: String, pid: pid_t, title: String, frame: CGRect, element: AXUIElement, focused: Bool)] = []
         let apps = NSWorkspace.shared.runningApplications.filter { bundleIDs.contains($0.bundleIdentifier ?? "") }
         for app in apps {
             let appElement = AXUIElementCreateApplication(app.processIdentifier)
             // Si VS Code ne répond pas en 0,5 s, on passe : on réessaiera au prochain tour.
             AXUIElementSetMessagingTimeout(appElement, 0.5)
+            let focused = copy(appElement, kAXFocusedWindowAttribute)
             for window in copy(appElement, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
                 // On ignore les fenêtres réduites dans le Dock et les petites fenêtres annexes.
                 if copy(window, kAXMinimizedAttribute) as? Bool == true { continue }
@@ -114,12 +123,14 @@ final class WindowWatcher {
                 guard let frame = frame(of: window) else { continue }
                 let title = copy(window, kAXTitleAttribute) as? String ?? ""
                 let id = "\(app.processIdentifier):\(CFHash(window))"
-                raw.append((id, app.processIdentifier, title, frame, window))
+                let isFocused = focused.map { CFEqual($0, window) } ?? false
+                raw.append((id, app.processIdentifier, title, frame, window, isFocused))
             }
         }
         let folders = resolveFolders(titles: raw.map(\.title), locks: locks)
         return raw.enumerated().map { index, entry in
-            (VSCodeWindow(id: entry.id, pid: entry.pid, title: entry.title, axFrame: entry.frame, folders: folders[index]), entry.element)
+            (VSCodeWindow(id: entry.id, pid: entry.pid, title: entry.title, axFrame: entry.frame, folders: folders[index],
+                          isFocused: entry.focused), entry.element)
         }
     }
 

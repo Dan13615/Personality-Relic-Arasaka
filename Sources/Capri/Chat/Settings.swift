@@ -50,6 +50,8 @@ struct CapriSettings: Codable {
     // MARK: Tour de contrôle
     /// Le radar : un bandeau en haut de chaque écran avec les fenêtres VS Code, leurs dépôts et branches.
     var radar: Bool = true
+    /// « Suivre mes sessions Claude » : hooks Stop/Notification dans ~/.claude/settings.json → alertes.
+    var claudeHooks: Bool = true
 
     // Lecture tolérante : un réglage absent du fichier garde sa valeur par défaut.
     init() {}
@@ -77,6 +79,7 @@ struct CapriSettings: Codable {
         devPowers = try c.decodeIfPresent(Bool.self, forKey: .devPowers) ?? d.devPowers
         devAlways = try c.decodeIfPresent([String].self, forKey: .devAlways) ?? d.devAlways
         radar = try c.decodeIfPresent(Bool.self, forKey: .radar) ?? d.radar
+        claudeHooks = try c.decodeIfPresent(Bool.self, forKey: .claudeHooks) ?? d.claudeHooks
     }
 
     // MARK: Fichiers

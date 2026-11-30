@@ -40,6 +40,7 @@ final class ChatWindowController {
     static let margin: CGFloat = 8          // place pour le halo néon autour de la bulle
 
     var isOpen: Bool { panel.isVisible }
+    var frame: CGRect { panel.frame }
 
     init(model: ChatModel, brainName: @escaping () -> String) {
         self.model = model
@@ -72,6 +73,20 @@ final class ChatWindowController {
         onClose()
     }
 
+    /// Mode radar (Capri cachée) : la bulle pend sous le bandeau, pointe vers le haut.
+    func open(below anchor: CGPoint, on screen: NSScreen) {
+        guard !isOpen else { return }
+        place(below: anchor, on: screen)
+        panel.makeKeyAndOrderFront(nil)
+        model.focusRequest += 1
+    }
+
+    func place(below anchor: CGPoint, on screen: NSScreen) {
+        let (frame, tail) = BubblePlacement.frame(content: Self.contentSize, below: anchor, on: screen)
+        if layout.tail != tail { layout.tail = tail }
+        panel.setFrame(frame, display: true)
+    }
+
     /// Place la bulle par rapport au rectangle de Capri (coordonnées écran).
     func place(near sprite: CGRect, on screen: NSScreen) {
         let (frame, tail) = BubblePlacement.frame(content: Self.contentSize, near: sprite, on: screen)
@@ -83,6 +98,16 @@ final class ChatWindowController {
 /// Calcule où mettre une bulle par rapport à Capri : au-dessus si possible, sinon à côté.
 @MainActor
 enum BubblePlacement {
+    /// Sous un point (le bas du radar), centrée dessus, la pointe en haut qui le touche.
+    static func frame(content size: CGSize, below anchor: CGPoint, on screen: NSScreen) -> (CGRect, BubbleTail) {
+        let area = screen.visibleFrame
+        let m = ChatWindowController.margin, t = BubbleTail.length
+        var frame = CGRect(x: 0, y: 0, width: size.width + 2 * m, height: size.height + t + 2 * m)
+        frame.origin.x = min(max(anchor.x - frame.width / 2, area.minX), area.maxX - frame.width)
+        frame.origin.y = anchor.y + m - frame.height      // le bout de la pointe sur le point
+        return (frame, BubbleTail(edge: .top, position: anchor.x - (frame.minX + m)))
+    }
+
     static func frame(content size: CGSize, near sprite: CGRect, on screen: NSScreen,
                       preferBeside: Bool = false) -> (CGRect, BubbleTail) {
         let area = screen.visibleFrame
@@ -129,7 +154,23 @@ final class NotificationWindowController {
         panel.onCancel = {}
     }
 
+    /// Mode radar : la bulle pend sous le bandeau du radar, sans Capri. `label` : « rappel », « réponse »…
+    func show(text: String, time: String, buttons: [ChatButton], label: String, below anchor: CGPoint, on screen: NSScreen) {
+        let measure = NSHostingView(rootView: NotificationBubbleView(text: text, time: time, buttons: buttons, layout: BubbleLayout(), label: label))
+        let content = CGSize(width: Self.width,
+                             height: measure.fittingSize.height - 2 * ChatWindowController.margin - BubbleTail.length)
+        let (frame, tail) = BubblePlacement.frame(content: content, below: anchor, on: screen)
+        layout.tail = tail
+        anchored = true
+        panel.contentView = NSHostingView(rootView: NotificationBubbleView(text: text, time: time, buttons: buttons, layout: layout, label: label))
+        panel.setFrame(frame, display: true)
+        panel.orderFrontRegardless()
+    }
+    /// Vrai quand la bulle est accrochée au radar : elle ne suit plus Capri.
+    private var anchored = false
+
     func show(text: String, time: String, buttons: [ChatButton], near sprite: CGRect, on screen: NSScreen) {
+        anchored = false
         // On mesure d'abord la bulle (hauteur selon le texte), puis on la place à côté de Capri.
         let measure = NSHostingView(rootView: NotificationBubbleView(text: text, time: time, buttons: buttons, layout: BubbleLayout()))
         let fitting = measure.fittingSize
@@ -144,7 +185,7 @@ final class NotificationWindowController {
     }
 
     func follow(sprite: CGRect, on screen: NSScreen) {
-        guard panel.isVisible else { return }
+        guard panel.isVisible, !anchored else { return }
         let content = CGSize(width: Self.width, height: panel.frame.height - 2 * ChatWindowController.margin)
         let (frame, tail) = BubblePlacement.frame(content: content, near: sprite, on: screen, preferBeside: true)
         if layout.tail != tail { layout.tail = tail }

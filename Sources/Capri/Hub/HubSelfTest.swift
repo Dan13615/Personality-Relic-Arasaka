@@ -56,6 +56,22 @@ enum HubSelfTest {
         let below = WindowWatcher.cocoaFrame(fromAX: CGRect(x: 0, y: 32, width: 800, height: 600), primaryScreenHeight: 982)
         check("coordonnées : fenêtre sous la barre des menus", below.minY == 350)
 
+        // Hooks : la fusion dans settings.json garde tout le reste, dans le même ordre.
+        let original = "{\n  \"model\": \"opus\",\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"say fini\"\n          }\n        ]\n      }\n    ]\n  },\n  \"theme\": \"dark\"\n}\n"
+        let installed = (try? ClaudeHooks.merge(original, install: true)) ?? ""
+        check("hooks : ajoutés à Stop et Notification", installed.components(separatedBy: ClaudeHooks.marker).count == 3)
+        check("hooks : le hook existant et les autres clés sont gardés",
+              installed.contains("say fini") && installed.contains("\"theme\": \"dark\"") && installed.hasPrefix("{\n  \"model\""))
+        check("hooks : async et délai court", installed.contains("\"async\": true") && installed.contains("\"timeout\": 5"))
+        check("hooks : réinstaller ne double rien", (try? ClaudeHooks.merge(installed, install: true)) == installed)
+        check("hooks : retirer rend le fichier d'origine", (try? ClaudeHooks.merge(installed, install: false)) == original)
+        let bare = "{\n  \"model\": \"opus\"\n}\n"
+        check("hooks : sans hooks avant → plus de clé hooks après retrait",
+              (try? ClaudeHooks.merge((try? ClaudeHooks.merge(bare, install: true)) ?? "", install: false)) == bare)
+        check("hooks : JSON invalide → refus, rien d'écrit", (try? ClaudeHooks.merge("{ cassé", install: true)) == nil)
+        check("extrait : une ligne, 200 caractères max",
+              ClaudeSessionAlerts.excerpt("Ligne 1\n\n```swift\nlet x = 1\n```\n" + String(repeating: "a", count: 300)).count == 201)
+
         print("\n── Verrous IDE (~/.claude/ide, sans le jeton)")
         let locks = IDELock.readAll()
         if locks.isEmpty { print("  (aucun : VS Code fermé, ou extension Claude Code absente)") }
@@ -171,6 +187,30 @@ enum HubSelfTest {
         save("radar-deplie.png")
         hub.preview(screens: [], trusted: false)
         save("radar-autorisation.png")
+        state.isPrimary = false
+        save("radar-ecran-sans-vscode.png")
+
+        // La pile d'alertes, telle qu'elle descend du bandeau.
+        let stack = RadarAlertStack()
+        stack.tailPosition = 120
+        stack.visible = [
+            RadarAlert(label: "claude", title: "Claude a fini · Capri (radar)",
+                       text: "J'ai ajouté le mode radar : l'avatar se cache et les alertes descendent du bandeau…", time: "14:32",
+                       actions: [.init(title: "Ouvrir", isPrimary: true) {}, .init(title: "OK") {}]),
+            RadarAlert(label: "rappel", title: "Point hebdo équipe", text: "Dans 10 minutes : Point hebdo équipe. Lien de visio prêt.",
+                       time: "à 15 h", actions: [.init(title: "OK", isPrimary: true) {}, .init(title: "Dans 5 min") {}, .init(title: "Ouvrir") {}]),
+            RadarAlert(label: "réponse", title: "Capri a répondu", text: "C'est noté, Daniil ! À 11 h 05 je te le rappelle.",
+                       time: "14:30", actions: [.init(title: "Ouvrir", isPrimary: true) {}]),
+        ]
+        let renderer = ImageRenderer(content: RadarAlertsView(stack: stack) { _, _ in }.background(Color(white: 0.25)))
+        renderer.scale = 2
+        if let image = renderer.cgImage,
+           let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: directory).appendingPathComponent("radar-alertes.png") as CFURL,
+                                                             UTType.png.identifier as CFString, 1, nil) {
+            CGImageDestinationAddImage(destination, image, nil)
+            CGImageDestinationFinalize(destination)
+            print("  → \(directory)/radar-alertes.png")
+        }
     }
 
     private static func line(_ repo: GitRepoInfo) -> String {
