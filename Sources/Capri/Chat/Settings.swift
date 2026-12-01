@@ -58,6 +58,8 @@ struct CapriSettings: Codable {
     var radarScreen: String = ""
     /// Les agents du radar parlent avec la personnalité de Capri (Persona/capri.md).
     var agentPersona: Bool = true
+    /// Le panneau des discussions agrandi (presque tout l'écran) plutôt qu'au quart droit.
+    var sidePanelExpanded: Bool = false
 
     // Lecture tolérante : un réglage absent du fichier garde sa valeur par défaut.
     init() {}
@@ -91,6 +93,7 @@ struct CapriSettings: Codable {
         if agentOptions.mode == "default" { agentOptions.mode = "" }
         radarScreen = try c.decodeIfPresent(String.self, forKey: .radarScreen) ?? d.radarScreen
         agentPersona = try c.decodeIfPresent(Bool.self, forKey: .agentPersona) ?? d.agentPersona
+        sidePanelExpanded = try c.decodeIfPresent(Bool.self, forKey: .sidePanelExpanded) ?? d.sidePanelExpanded
     }
 
     // MARK: Fichiers

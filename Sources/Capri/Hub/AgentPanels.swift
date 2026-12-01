@@ -34,6 +34,8 @@ enum SideTab: Identifiable {
 final class SidePanelModel: ObservableObject {
     @Published var tabs: [SideTab] = []
     @Published var selected: String?
+    /// Agrandi : presque tout l'écran (une marge de chaque côté) au lieu du quart droit.
+    @Published var expanded = false
 
     var current: SideTab? { tabs.first { $0.id == selected } ?? tabs.first }
 }
@@ -48,6 +50,7 @@ struct SideActions {
     var remove: (AgentRunner) -> Void = { _ in }
     var closeTab: (SideTab) -> Void = { _ in }
     var hide: () -> Void = {}
+    var toggleExpanded: () -> Void = {}
 }
 
 /// Les discussions avec le code, dans un panneau collé au bord DROIT de l'écran du bandeau :
@@ -70,7 +73,11 @@ final class SidePanelController {
     private var isHosted = false
 
     init() {
-        panel.onCancel = { [weak self] in self?.hide() }
+        // Échap : agrandi → on revient à droite ; à droite → on masque.
+        panel.onCancel = { [weak self] in
+            guard let self else { return }
+            if self.model.expanded { self.toggleExpanded() } else { self.hide() }
+        }
         // L'onglet choisi change : on note quel agent est « vu » (pas d'alerte, lumière verte → grise).
         subscription = model.$selected.combineLatest(model.$tabs).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateViewed() } }
@@ -112,6 +119,9 @@ final class SidePanelController {
         return before
     }
 
+    /// Test : comme la touche Échap dans le panneau.
+    func escapeForTest() { panel.cancelOperation(nil) }
+
     /// Test : les infos de la fenêtre.
     var debugInfo: [String: Any] {
         ["key": panel.isKeyWindow, "level": panel.level.rawValue, "occlusionVisible": panel.occlusionState.contains(.visible),
@@ -122,6 +132,30 @@ final class SidePanelController {
     var screenID: CGDirectDisplayID? { isVisible ? screen()?.displayID : nil }
 
     /// Le cadre du panneau pour une zone d'écran utile (`visibleFrame`).
+    /// La marge autour du panneau agrandi (jamais moins de 24 points).
+    static let expandedMargin: CGFloat = 32
+    /// La hauteur du bandeau replié avec son halo (8 + 30 + 8) : le panneau agrandi commence dessous.
+    static let capsuleHeight: CGFloat = 46
+
+    /// Agrandi : la zone utile de l'écran (sous la barre des menus, au-dessus du Dock), moins une marge
+    /// de chaque côté ; en haut, la marge commence SOUS le bandeau, qui reste visible.
+    static func expandedFrame(for visible: CGRect) -> CGRect {
+        let margin = max(24, min(expandedMargin, visible.width / 10, visible.height / 10))
+        return CGRect(x: visible.minX + margin, y: visible.minY + margin,
+                      width: visible.width - 2 * margin, height: visible.height - 2 * margin - capsuleHeight).integral
+    }
+
+    /// Le réglage gardé (agrandi ou à droite) : lu au lancement, écrit à chaque bascule.
+    var onExpandedChange: (Bool) -> Void = { _ in }
+
+    /// Agrandir / remettre à droite (bouton, ou ⌃⌘F). Les agents ne sont pas touchés.
+    func toggleExpanded() {
+        model.expanded.toggle()
+        onExpandedChange(model.expanded)
+        log.notice("Panneau de droite : \(self.model.expanded ? "agrandi" : "à droite")")
+        place(animated: true)
+    }
+
     static func frame(for visible: CGRect) -> CGRect {
         let width = min(visible.width, max(360, (visible.width / 4).rounded(.down)))
         return CGRect(x: visible.maxX - width, y: visible.minY, width: width, height: visible.height)
@@ -174,7 +208,11 @@ final class SidePanelController {
     func show(key: Bool) {
         log.notice("Panneau de droite : ouvert (\(self.model.tabs.count) onglet(s))")
         if !isHosted {
-            panel.contentView = NSHostingView(rootView: SidePanelView(model: model, actions: { [weak self] in self?.actions ?? SideActions() }))
+            let host = NSHostingView(rootView: SidePanelView(model: model, actions: { [weak self] in self?.actions ?? SideActions() }))
+            // C'est NOUS qui donnons sa taille à la fenêtre : sans ça, SwiftUI la ré-agrandit à la
+            // taille « idéale » de son contenu (le panneau agrandi débordait de 18 points en bas).
+            host.sizingOptions = []
+            panel.contentView = host
             isHosted = true
         }
         place()
@@ -195,10 +233,13 @@ final class SidePanelController {
         if panel.isVisible { place() }
     }
 
-    private func place() {
+    private func place(animated: Bool = false) {
         guard let screen = screen() ?? NSScreen.screens.first else { return }
-        let frame = Self.frame(for: screen.visibleFrame)
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        let frame = model.expanded ? Self.expandedFrame(for: screen.visibleFrame) : Self.frame(for: screen.visibleFrame)
+        if panel.frame != frame {
+            panel.setFrame(frame, display: true, animate: animated && panel.isVisible)
+            log.notice("Panneau de droite : cadre demandé \(NSStringFromRect(frame), privacy: .public), obtenu \(NSStringFromRect(self.panel.frame), privacy: .public)")
+        }
     }
 
     private func updateViewed() {
@@ -229,7 +270,7 @@ struct SidePanelView: View {
                                       onClose: { actions().hide() },
                                       onOpenVSCode: { actions().openVSCode(agent) },
                                       onTerminal: { actions().terminal(agent) },
-                                      onRemove: { actions().remove(agent) }, rendering: rendering)
+                                      onRemove: { actions().remove(agent) }, rendering: rendering, wide: model.expanded)
                         .id(agent.id)
                 case .draft(let draft)?:
                     ComposerView(model: draft, onLaunch: { actions().launch($0) }, onClose: { actions().closeTab(.draft(draft)) },
@@ -258,6 +299,14 @@ struct SidePanelView: View {
                         ForEach(model.tabs) { tab in tabButton(tab) }
                     }
                 }
+            }
+            ZStack {
+                // ⌃⌘F : agrandir / remettre à droite.
+                Button("") { actions().toggleExpanded() }
+                    .keyboardShortcut("f", modifiers: [.control, .command])
+                    .opacity(0).frame(width: 0, height: 0)
+                IconButton(model.expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                           help: model.expanded ? "Remettre à droite (⌃⌘F)" : "Agrandir (⌃⌘F)") { actions().toggleExpanded() }
             }
             IconButton("sidebar.right", help: "Masquer le panneau (Échap). Les agents continuent.") { actions().hide() }
         }

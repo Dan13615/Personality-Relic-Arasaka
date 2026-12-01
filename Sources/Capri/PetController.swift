@@ -932,6 +932,12 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             send(["typed": typed ?? "(aucun champ)", "agentsBefore": agentsBefore, "agentsAfter": agentManager.agents.count,
                   "tabs": sidePanel.model.tabs.map(\.id)])
+        case "debug-side-expand":
+            // Test : basculer agrandi / à droite (même chemin que le bouton), ou Échap ("escape": true).
+            if request["escape"] as? Bool == true { sidePanel.escapeForTest() } else { sidePanel.toggleExpanded() }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            send(["expanded": sidePanel.model.expanded, "visible": sidePanel.isVisible, "frame": NSStringFromRect(sidePanel.frame),
+                  "screen": radar.screen.map { NSStringFromRect($0.visibleFrame) } ?? "?", "info": sidePanel.debugInfo])
         case "debug-side-hide":
             sidePanel.hide()
             send(["ok": true])
@@ -1295,6 +1301,12 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         radar.onExternal = { [weak self] session in self?.openExternal(session) }
         sidePanel.screen = { [weak self] in self?.radar.screen ?? NSScreen.withMouse }
         radar.isPinned = { [weak self] in self?.sidePanel.isVisible ?? false }
+        // Agrandi ou à droite : le choix est gardé (onglets, masquer/montrer, relance).
+        sidePanel.model.expanded = settings.sidePanelExpanded
+        sidePanel.onExpandedChange = { [weak self] expanded in
+            self?.settings.sidePanelExpanded = expanded
+            self?.settings.save()
+        }
         sidePanel.actions = SideActions(
             launch: { [weak self] draft in self?.launch(draft) },
             send: { [weak self] agent, text in
@@ -1326,7 +1338,8 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
                 self?.sidePanel.close(tab)
                 if case .agent(let agent) = tab, agent.isExternal { self?.agentManager.closeViewer(agent) }
             },
-            hide: { [weak self] in self?.sidePanel.hide() })
+            hide: { [weak self] in self?.sidePanel.hide() },
+            toggleExpanded: { [weak self] in self?.sidePanel.toggleExpanded() })
         // On cherche le `claude` le plus récent en arrière-plan (chaque `--version` prend un instant).
         let current = settings
         DispatchQueue.global(qos: .utility).async { _ = ClaudeVersions.newest(settings: current) }

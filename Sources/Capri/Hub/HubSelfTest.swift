@@ -260,6 +260,16 @@ enum HubSelfTest {
         check("panneau droit MacBook : 450 × 1130 collé à droite", mac == CGRect(x: 1350, y: 0, width: 450, height: 1130))
         let m27 = SidePanelController.frame(for: CGRect(x: -372, y: 1169, width: 2560, height: 1440))
         check("panneau droit M27 : 640 × 1440 collé à droite", m27 == CGRect(x: 1548, y: 1169, width: 640, height: 1440))
+        // Agrandi : zone utile (sans barre des menus ni Dock) moins 32 de marge, et le haut commence sous le bandeau.
+        let macVisible = CGRect(x: 0, y: 70, width: 1800, height: 1060)      // MacBook 1800×1169 : barre des menus 39, Dock 70
+        let macBig = SidePanelController.expandedFrame(for: macVisible)
+        check("panneau agrandi MacBook : marges de 32, sous le bandeau", macBig == CGRect(x: 32, y: 102, width: 1736, height: 950)
+              && macBig.maxY <= macVisible.maxY - SidePanelController.capsuleHeight)
+        let m27Visible = CGRect(x: -372, y: 1169, width: 2560, height: 1415)  // M27 2560×1440 au-dessus : barre des menus 25
+        let m27Big = SidePanelController.expandedFrame(for: m27Visible)
+        check("panneau agrandi M27 : marges de 32, sous le bandeau", m27Big == CGRect(x: -340, y: 1201, width: 2496, height: 1305)
+              && m27Big.maxY <= m27Visible.maxY - SidePanelController.capsuleHeight)
+        check("panneau agrandi : jamais moins de 24 de marge", SidePanelController.expandedFrame(for: CGRect(x: 0, y: 0, width: 200, height: 200)).minX == 24)
         check("panneau droit : au moins 360 de large", SidePanelController.frame(for: CGRect(x: 0, y: 0, width: 1200, height: 800)).width == 360)
         let screens = NSScreen.screens
         check("écran du bandeau : celui choisi par son nom", RadarStripController.chooseScreen(preferred: screens.last!.localizedName, frontmost: screens.first, screens: screens) === screens.last!)
@@ -503,6 +513,14 @@ enum HubSelfTest {
             .frame(width: 460, height: 900).background(Theme.background), "cartes-question-plan.png")
         side.selected = SideTab.agent(resumed).id
         png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: 450, height: 700), "onglet-restaure.png")
+        side.selected = SideTab.draft(launcher).id
+        side.expanded = true
+        side.selected = SideTab.agent(demo).id
+        let big = SidePanelController.expandedFrame(for: CGRect(x: 0, y: 70, width: 1800, height: 1060))
+        png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: big.width, height: big.height), "panneau-agrandi-macbook.png")
+        let bigM27 = SidePanelController.expandedFrame(for: CGRect(x: -372, y: 1169, width: 2560, height: 1415))
+        png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: bigM27.width, height: bigM27.height), "panneau-agrandi-m27.png")
+        side.expanded = false
         side.selected = SideTab.draft(launcher).id
         let small = SidePanelController.frame(for: CGRect(x: 0, y: 0, width: 1800, height: 1130))
         png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: small.width, height: small.height),

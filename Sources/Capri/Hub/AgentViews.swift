@@ -97,6 +97,8 @@ struct AgentProgressView: View {
     var onTerminal: () -> Void
     var onRemove: () -> Void
     var rendering = false
+    /// Panneau agrandi : les messages dans une colonne centrée (lisible), pas sur toute la largeur.
+    var wide = false
     @State private var reply = ""
     static let size = CGSize(width: 560, height: 640)
 
@@ -104,10 +106,10 @@ struct AgentProgressView: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Theme.magenta.opacity(0.35)).frame(height: 1)
-            if !agent.tasks.isEmpty { taskList; Rectangle().fill(Theme.magenta.opacity(0.2)).frame(height: 1) }
+            if !agent.tasks.isEmpty { taskList.column(wide); Rectangle().fill(Theme.magenta.opacity(0.2)).frame(height: 1) }
             journal
             Rectangle().fill(Theme.magenta.opacity(0.35)).frame(height: 1)
-            bottomBar
+            bottomBar.column(wide)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -192,6 +194,7 @@ struct AgentProgressView: View {
                 Spacer(minLength: 0)
             }
             .padding(12)
+            .column(wide)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             scrollingJournal
@@ -211,6 +214,7 @@ struct AgentProgressView: View {
                     }
                 }
                 .padding(12)
+                .column(wide)
             }
             .onChange(of: agent.entries.count) { _, _ in
                 withAnimation { proxy.scrollTo(agent.light == .working ? "typing" : agent.entries.last?.id, anchor: .bottom) }
@@ -574,5 +578,14 @@ struct PlanCard: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).stroke(AgentLightView.color(.waiting).opacity(entry.answer == nil && !entry.choices.isEmpty ? 0.8 : 0.25)))
+    }
+}
+
+
+extension View {
+    /// Panneau agrandi : une colonne centrée d'au plus 980 points (comme une page), pour que les
+    /// lignes restent lisibles ; à droite (panneau étroit), rien ne change.
+    @ViewBuilder func column(_ wide: Bool) -> some View {
+        if wide { frame(maxWidth: 980).frame(maxWidth: .infinity) } else { self }
     }
 }
