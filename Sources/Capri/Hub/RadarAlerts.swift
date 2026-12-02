@@ -65,22 +65,28 @@ final class RadarAlertController {
         if let key = alert.key, contains(key: key) { return }
         let screen = screenOverride() ?? requested
         let id = screen.displayID
-        if screens[id] == nil {
+        // La pile de cet écran : on la crée la première fois (pas de `!` : on garde la valeur dans `entry`).
+        var entry: ScreenStack
+        if let existing = screens[id] {
+            entry = existing
+        } else {
             let panel = ChatPanel()
             panel.onCancel = {}
-            screens[id] = ScreenStack(panel: panel, stack: RadarAlertStack())
-            let view = RadarAlertsView(stack: screens[id]!.stack) { [weak self] alert, action in
+            entry = ScreenStack(panel: panel, stack: RadarAlertStack())
+            let view = RadarAlertsView(stack: entry.stack) { [weak self] alert, action in
                 action?.run()
                 self?.dismiss(alert.id)
             }
             panel.contentView = AlertHostingView(rootView: view)
         }
-        if screens[id]!.stack.visible.count < Self.maxVisible {
-            screens[id]!.stack.visible.insert(alert, at: 0)
+        // `stack` est une classe (partagée) ; `waiting` est dans la structure : on la réenregistre après.
+        if entry.stack.visible.count < Self.maxVisible {
+            entry.stack.visible.insert(alert, at: 0)
             startTimer(alert)
         } else {
-            screens[id]!.waiting.append(alert)
+            entry.waiting.append(alert)
         }
+        screens[id] = entry
         layout(id)
     }
 

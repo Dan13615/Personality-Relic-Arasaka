@@ -314,7 +314,8 @@ final class PetScene: SKScene {
             let isHeart = i % 3 != 2
             let particle = SKSpriteNode(texture: isHeart ? heartTexture : sparkleTexture)
             let pixel: CGFloat = spriteSize.height / 75   // un « pixel » de cœur ≈ un pixel du dessin
-            particle.size = CGSize(width: particle.texture!.size().width * pixel, height: particle.texture!.size().height * pixel)
+            let textureSize = particle.texture?.size() ?? CGSize(width: 7, height: 7)
+            particle.size = CGSize(width: textureSize.width * pixel, height: textureSize.height * pixel)
             particle.position = CGPoint(x: rig.position.x + .random(in: -0.3...0.3) * spriteSize.width,
                                         y: rig.position.y + .random(in: 0.65...0.95) * spriteSize.height)
             particle.alpha = 0

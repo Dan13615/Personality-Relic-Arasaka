@@ -60,7 +60,7 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         let ollamaTitle: String
         if !ollamaInstalled { ollamaTitle = "Ollama (non installé)" }
         else if !hasModels { ollamaTitle = "Ollama (aucun modèle)" }
-        else if models!.contains(current) { ollamaTitle = "Ollama (\(current))" }
+        else if models?.contains(current) == true { ollamaTitle = "Ollama (\(current))" }
         else { ollamaTitle = "Ollama" }
         let ollama = item(ollamaTitle, #selector(chooseBrain(_:)))
         ollama.representedObject = "ollama"
@@ -274,7 +274,7 @@ final class CapriMenu: NSObject, NSMenuDelegate {
             let header = NSMenuItem(title: source, action: nil, keyEquivalent: "")
             header.isEnabled = false
             menu.addItem(header)
-            for calendar in bySource[source]!.sorted(by: { $0.title < $1.title }) {
+            for calendar in (bySource[source] ?? []).sorted(by: { $0.title < $1.title }) {
                 let entry = item("   " + calendar.title, #selector(chooseCalendar(_:)))
                 entry.representedObject = calendar.calendarIdentifier
                 entry.state = calendar.calendarIdentifier == current ? .on : .off

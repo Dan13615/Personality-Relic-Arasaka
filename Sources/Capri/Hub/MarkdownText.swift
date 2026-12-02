@@ -70,9 +70,9 @@ struct MarkdownText: View {
         }
         for line in clean(source).components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if code != nil {
-                if trimmed.hasPrefix("```") { blocks.append(.code(language: language, text: code!.joined(separator: "\n"))); code = nil }
-                else { code!.append(line) }
+            if let lines = code {
+                if trimmed.hasPrefix("```") { blocks.append(.code(language: language, text: lines.joined(separator: "\n"))); code = nil }
+                else { code = lines + [line] }
                 continue
             }
             if trimmed.hasPrefix("```") { flush(); code = []; language = String(trimmed.dropFirst(3)); continue }

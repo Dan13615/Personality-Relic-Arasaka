@@ -142,11 +142,15 @@ final class WindowWatcher {
 
     /// Position et taille arrivent emballées dans des `AXValue` : on les déballe en CGPoint/CGSize.
     private static func frame(of window: AXUIElement) -> CGRect? {
-        guard let positionValue = copy(window, kAXPositionAttribute), let sizeValue = copy(window, kAXSizeAttribute),
-              CFGetTypeID(positionValue) == AXValueGetTypeID(), CFGetTypeID(sizeValue) == AXValueGetTypeID() else { return nil }
+        guard let positionObject = copy(window, kAXPositionAttribute), let sizeObject = copy(window, kAXSizeAttribute),
+              CFGetTypeID(positionObject) == AXValueGetTypeID(), CFGetTypeID(sizeObject) == AXValueGetTypeID() else { return nil }
+        // Le type a été vérifié juste au-dessus (CFGetTypeID) : la conversion `as!` ne peut pas échouer,
+        // mais on l'écrit sans `!` pour qu'une erreur future ne fasse jamais planter Capri.
+        // (Les types Core Foundation se convertissent avec `unsafeDowncast`, `as?` n'est pas permis.)
+        let positionValue = unsafeDowncast(positionObject, to: AXValue.self)
+        let sizeValue = unsafeDowncast(sizeObject, to: AXValue.self)
         var point = CGPoint.zero, size = CGSize.zero
-        AXValueGetValue(positionValue as! AXValue, .cgPoint, &point)
-        AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+        guard AXValueGetValue(positionValue, .cgPoint, &point), AXValueGetValue(sizeValue, .cgSize, &size) else { return nil }
         return CGRect(origin: point, size: size)
     }
 
@@ -175,7 +179,7 @@ final class WindowWatcher {
             for start in ["/", "~/"] {
                 if let range = title.range(of: separator + start) {
                     let candidate = String(title[title.index(range.lowerBound, offsetBy: separator.count)...])
-                    if path == nil || candidate.count > path!.count { path = candidate }
+                    if candidate.count > (path?.count ?? -1) { path = candidate }
                 }
             }
         }
