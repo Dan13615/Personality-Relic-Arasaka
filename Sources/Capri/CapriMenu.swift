@@ -188,6 +188,7 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         menu.addItem(skinItem)
 
         menu.addItem(.separator())
+        menu.addItem(item("Réglages…", #selector(openSettings), key: ","))
         menu.addItem(item("Quitter Capri", #selector(quit), key: "q"))
     }
 
@@ -384,6 +385,7 @@ final class CapriMenu: NSObject, NSMenuDelegate {
     }
     @objc private func toggleSleep() { controller.toggleSleep() }
     @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func openSettings() { controller.showSettings() }
 
     @objc private func chooseVoice(_ sender: NSMenuItem) {
         if let id = sender.representedObject as? String { controller.setVoice(id) }

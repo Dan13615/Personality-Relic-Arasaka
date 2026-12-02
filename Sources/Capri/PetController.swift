@@ -106,6 +106,9 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     var grabOffset = CGVector.zero
     var dragSamples: [(time: TimeInterval, point: CGPoint)] = []
 
+    /// La fenêtre de réglages (créée au premier affichage).
+    lazy var settingsWindow = SettingsWindowController(controller: self)
+
     // MARK: Rendu
     /// Un déplacement de fenêtre est déjà prévu pour ce tour de boucle (voir PetController+Movement.swift).
     var windowMovePending = false
@@ -152,6 +155,33 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         machine.start()
         setUpRadar()
         log.notice("Capri démarrée (taille \(self.size.rawValue, privacy: .public))")
+    }
+
+    // MARK: - Réglages (fenêtre et petits réglages qu'elle modifie)
+
+    func showSettings(tab: SettingsTab = .claude) { settingsWindow.show(tab: tab) }
+
+    func setDevPowers(_ on: Bool) {
+        settings.devPowers = on
+        settings.save()
+    }
+
+    func setNotifyMinutes(_ minutes: Int) {
+        settings.notifyMinutesBefore = minutes
+        settings.save()
+        watcher.refresh()   // les prochains rappels sont recalculés
+    }
+
+    func setNotifyAllDay(_ on: Bool) {
+        settings.notifyAllDayEvents = on
+        settings.save()
+        watcher.refresh()
+    }
+
+    func setVoiceEnabled(_ on: Bool) {
+        settings.voiceEnabled = on
+        settings.save()
+        chat.model.voiceOn = on
     }
 
     func toggleCalm() {

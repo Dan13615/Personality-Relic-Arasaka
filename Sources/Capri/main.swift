@@ -57,6 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = Self.editMenu()
         controller.start()
         self.controller = controller
+        // Premier lancement : la fenêtre de réglages s'ouvre toute seule (une fois).
+        controller.settingsWindow.showIfFirstLaunch()
 
         // Mode test caché : `Capri --open-chat ["message"]` ouvre la bulle (et envoie le message) au lancement.
         let arguments = CommandLine.arguments
@@ -124,6 +126,11 @@ MainActor.assumeIsolated {
     // Mode caché : `Capri --render-ui dossier`, dessine les bulles en PNG pour vérifier leur look.
     if let index = arguments.firstIndex(of: "--render-ui"), index + 1 < arguments.count {
         UIRender.run(directory: arguments[index + 1])
+    }
+
+    // Mode caché : `Capri --settings-render dossier`, dessine les onglets des réglages en PNG.
+    if let index = arguments.firstIndex(of: "--settings-render"), index + 1 < arguments.count {
+        SettingsRender.run(directory: arguments[index + 1])
     }
 
     let app = NSApplication.shared
