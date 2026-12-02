@@ -1341,8 +1341,7 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
             hide: { [weak self] in self?.sidePanel.hide() },
             toggleExpanded: { [weak self] in self?.sidePanel.toggleExpanded() })
         // On cherche le `claude` le plus récent en arrière-plan (chaque `--version` prend un instant).
-        let current = settings
-        DispatchQueue.global(qos: .utility).async { _ = ClaudeVersions.newest(settings: current) }
+        ClaudeCLI.shared.startSearch()
         agentManager.onTurnEnded = { [weak self] agent in self?.agentTurnEnded(agent) }
         agentManager.onNeedsPermission = { [weak self] agent in self?.agentNeedsPermission(agent) }
         radar.menuProvider = { [weak self] in self?.menuProvider?() }
@@ -1480,7 +1479,11 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     /// « Continuer dans le terminal » : un petit fichier .command que Terminal ouvre et exécute
     /// (pas d'AppleScript : aucune autorisation « Automatisation » à demander).
     private func continueInTerminal(_ agent: AgentRunner) {
-        guard let session = agent.sessionID, let claude = agentManager.executable else { return }
+        guard let session = agent.sessionID else { return }
+        agentManager.withClaude { [weak self] claude in self?.openTerminal(for: agent, session: session, claude: claude) }
+    }
+
+    private func openTerminal(for agent: AgentRunner, session: String, claude: URL) {
         if agent.isRunning { agent.terminate() }   // une session ne doit pas tourner à deux endroits
         func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let script = "#!/bin/zsh\ncd \(quote(agent.workingDirectory)) && exec \(quote(claude.path)) --resume \(session)\n"

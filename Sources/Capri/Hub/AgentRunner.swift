@@ -1,64 +1,7 @@
 import AppKit
 import Combine
 
-// MARK: - Trouver le programme `claude` le plus récent
-
-/// Plusieurs `claude` peuvent cohabiter : Homebrew, l'installateur (~/.local/bin) et celui fourni
-/// avec l'extension VS Code. Pour les agents, on prend le plus récent (on compare `--version`).
-/// `claudePath` dans les réglages reste prioritaire si tu l'as rempli.
-enum ClaudeVersions {
-    private static var cache: (URL, String)?
-
-    /// (chemin, version) du `claude` choisi pour les agents.
-    static func newest(settings: CapriSettings) -> (URL, String)? {
-        if let path = settings.claudePath, FileManager.default.isExecutableFile(atPath: path) {
-            return (URL(fileURLWithPath: path), version(of: URL(fileURLWithPath: path)) ?? "?")
-        }
-        if let cache { return cache }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        var candidates = ["/opt/homebrew/bin/claude", home + "/.local/bin/claude", "/usr/local/bin/claude"]
-        // Le binaire natif de la plus récente extension VS Code.
-        let extensions = home + "/.vscode/extensions"
-        let bundled = ((try? FileManager.default.contentsOfDirectory(atPath: extensions)) ?? [])
-            .filter { $0.hasPrefix("anthropic.claude-code-") }
-            .map { extensions + "/" + $0 + "/resources/native-binary/claude" }
-        candidates += bundled
-        let found = candidates.filter { FileManager.default.isExecutableFile(atPath: $0) }
-            .compactMap { path -> (URL, String)? in
-                let url = URL(fileURLWithPath: path)
-                return version(of: url).map { (url, $0) }
-            }
-        cache = found.max { compare($0.1, $1.1) }
-        return cache
-    }
-
-    /// « 2.1.332 (Claude Code) » → « 2.1.332 ».
-    static func version(of url: URL) -> String? {
-        let process = Process()
-        process.executableURL = url
-        process.arguments = ["--version"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let deadline = Date().addingTimeInterval(5)
-        while process.isRunning && Date() < deadline { usleep(20_000) }
-        if process.isRunning { process.terminate(); return nil }
-        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        return text.split(separator: " ").first.map(String.init)
-    }
-
-    /// Vrai si `a` est plus ancienne que `b` (comparaison nombre par nombre : 2.1.99 < 2.1.267).
-    static func compare(_ a: String, _ b: String) -> Bool {
-        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
-        for i in 0..<max(x.count, y.count) {
-            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
-            if l != r { return l < r }
-        }
-        return false
-    }
-}
+// (La recherche du programme `claude` est dans Chat/ClaudeCLI.swift, partagée avec la bulle.)
 
 // MARK: - Options d'un agent
 
@@ -365,7 +308,7 @@ final class AgentRunner: ObservableObject, Identifiable {
         process.executableURL = executable
         process.arguments = arguments
         process.currentDirectoryURL = URL(fileURLWithPath: directory ?? folder)
-        process.environment = ClaudeLocator.environment(for: executable)
+        process.environment = ClaudeCLI.environment(for: executable)
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         process.standardInput = stdin
         process.standardOutput = stdout

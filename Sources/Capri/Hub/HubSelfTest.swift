@@ -87,7 +87,7 @@ enum HubSelfTest {
         let byDefault = AgentRunner.arguments(options: AgentOptions(), title: "T", context: "C", mcpConfig: nil, worktreeName: nil, resume: "abc")
         check("arguments : modèle par défaut = pas de --model, reprise = --resume",
               !byDefault.contains("--model") && !byDefault.contains("--effort") && byDefault.contains("--resume"))
-        check("versions : 2.1.99 < 2.1.332", ClaudeVersions.compare("2.1.99", "2.1.332") && !ClaudeVersions.compare("2.1.332", "2.1.278"))
+        check("versions : 2.1.99 < 2.1.332", ClaudeCLI.compare("2.1.99", "2.1.332") && !ClaudeCLI.compare("2.1.332", "2.1.278"))
         let folder = home + "/Project/demo"
         // Autorisations comme l'extension : les demandes et suggestions viennent du CLI (stdio).
         let bashSuggestion: [[String: Any]] = [["type": "addRules", "rules": [["toolName": "Bash", "ruleContent": "npm test:*"]],

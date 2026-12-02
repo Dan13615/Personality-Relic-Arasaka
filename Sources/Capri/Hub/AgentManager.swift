@@ -40,7 +40,20 @@ final class AgentManager: ObservableObject {
         self.settings = settings
     }
 
-    var executable: URL? { ClaudeVersions.newest(settings: settings())?.0 }
+    /// Le `claude` des agents, s'il est déjà connu (lecture immédiate, jamais bloquante).
+    /// nil tant que la recherche de démarrage n'est pas finie : voir `withClaude`.
+    var executable: URL? { ClaudeCLI.shared.cached(settings: settings())?.url }
+
+    /// Exécute `body` avec le chemin de `claude`. Tout de suite s'il est connu ; sinon on attend
+    /// la fin de la recherche (en arrière-plan) puis on revient sur le fil principal.
+    /// `missing` est appelé si aucun `claude` n'existe sur ce Mac.
+    func withClaude(_ body: @escaping (URL) -> Void, missing: @escaping () -> Void = {}) {
+        if let executable { body(executable); return }
+        let current = settings()
+        Task { @MainActor in
+            if let url = await ClaudeCLI.shared.findURL(settings: current) { body(url) } else { missing() }
+        }
+    }
 
     /// Lance un agent dans un dossier.
     @discardableResult
@@ -50,29 +63,30 @@ final class AgentManager: ObservableObject {
         if options.mode.isEmpty { options.mode = AgentModes.resolveDefault() }
         let agent = AgentRunner(folder: folder, repo: repo, options: options, title: AgentRunner.title(from: prompt))
         agent.usePersona = settings().agentPersona
-        guard let executable else {
-            agents.insert(agent, at: 0)
-            agent.apply(["type": "result", "is_error": true, "result": "claude introuvable", "duration_ms": 0.0])
-            return agent
-        }
-        agent.onTurnEnded = { [weak self] in self?.onTurnEnded($0) }
-        agent.onNeedsPermission = { [weak self] in self?.onNeedsPermission($0) }
-        track(agent)
         agents.insert(agent, at: 0)
-        agent.start(prompt: prompt, executable: executable, mcpConfig: nil)
-        log.notice("Agent lancé dans \(folder, privacy: .public)")
+        withClaude({ [weak self] executable in
+            guard let self else { return }
+            agent.onTurnEnded = { [weak self] in self?.onTurnEnded($0) }
+            agent.onNeedsPermission = { [weak self] in self?.onNeedsPermission($0) }
+            self.track(agent)
+            agent.start(prompt: prompt, executable: executable, mcpConfig: nil)
+            log.notice("Agent lancé dans \(folder, privacy: .public)")
+        }, missing: {
+            agent.apply(["type": "result", "is_error": true, "result": "claude introuvable", "duration_ms": 0.0])
+        })
         return agent
     }
 
     func send(_ prompt: String, to agent: AgentRunner) {
-        guard let executable else { return }
         // Jamais deux programmes sur la même session : si VS Code (ou un autre) l'a rouverte, on n'y écrit pas.
         if !agent.isRunning, let id = agent.sessionID, liveSessionIDs.contains(id) {
             agent.liveElsewhere = true
             return
         }
-        agent.send(prompt, executable: executable, mcpConfig: nil)
-        schedulePersist()
+        withClaude { [weak self] executable in
+            agent.send(prompt, executable: executable, mcpConfig: nil)
+            self?.schedulePersist()
+        }
     }
 
     // MARK: Garder les sessions après une relance (agents.json)
@@ -236,7 +250,7 @@ final class AgentManager: ObservableObject {
     /// avec l'historique de la vue au-dessus. La session de VS Code n'est jamais modifiée.
     @discardableResult
     func continueHere(_ viewer: AgentRunner, prompt: String) -> AgentRunner? {
-        guard let sessionID = viewer.externalSessionID, let executable else { return nil }
+        guard let sessionID = viewer.externalSessionID else { return nil }
         var options = AgentOptions()
         options.mode = AgentModes.resolveDefault()
         let agent = AgentRunner(folder: viewer.folder, repo: viewer.repo, options: options, title: viewer.title)
@@ -246,7 +260,11 @@ final class AgentManager: ObservableObject {
                    tasks: viewer.tasks)
         track(agent)
         agents.insert(agent, at: 0)
-        agent.start(prompt: prompt, executable: executable, mcpConfig: nil, forkFrom: sessionID)
+        withClaude({ executable in
+            agent.start(prompt: prompt, executable: executable, mcpConfig: nil, forkFrom: sessionID)
+        }, missing: {
+            agent.apply(["type": "result", "is_error": true, "result": "claude introuvable", "duration_ms": 0.0])
+        })
         return agent
     }
 
@@ -294,13 +312,14 @@ final class AgentManager: ObservableObject {
     }
 
     func poll() {
+        // Pas encore de `claude` connu (recherche en cours) : on réessaiera au prochain tour.
         guard !polling, let executable else { return }
         polling = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let process = Process()
             process.executableURL = executable
             process.arguments = ["agents", "--json"]
-            process.environment = ClaudeLocator.environment(for: executable)
+            process.environment = ClaudeCLI.environment(for: executable)
             let pipe = Pipe()
             process.standardOutput = pipe
             process.standardError = FileHandle.nullDevice

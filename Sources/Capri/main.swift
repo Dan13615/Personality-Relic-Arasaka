@@ -47,6 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Tout de suite : la recherche du programme `claude` (en arrière-plan, quelques secondes).
+        ClaudeCLI.shared.startSearch()
         let library = SpriteLibrary()
         let controller = PetController(library: library)
         let menu = CapriMenu(controller: controller)
