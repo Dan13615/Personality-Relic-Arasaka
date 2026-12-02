@@ -224,6 +224,18 @@ enum HubSelfTest {
         } else {
             check("gardien : lancement", false)
         }
+        // Non-régression : VS Code sur un autre Space → l'Accessibilité ne voit « 0 fenêtre »,
+        // mais le radar garde les projets (dernières fenêtres lues, ou verrous IDE au démarrage).
+        let seen = VSCodeWindow(id: "7:1", pid: 7, title: "a.swift - Capri - /p/Capri", axFrame: CGRect(x: 0, y: 0, width: 800, height: 600),
+                                folders: ["/p/Capri"], isFocused: true)
+        let away = WindowWatcher.withOffscreen(found: [], running: [7], offscreen: [7: [CGRect(x: 0, y: 39, width: 1800, height: 1130)]],
+                                               remembered: [7: [seen]], locks: [])
+        check("autre Space : les fenêtres VS Code déjà lues restent dans le radar", away.map(\.folders) == [["/p/Capri"]] && away.first?.isFocused == false)
+        let fresh = WindowWatcher.withOffscreen(found: [], running: [7], offscreen: [7: [CGRect(x: 0, y: 39, width: 1800, height: 1130)]],
+                                                remembered: [:], locks: [IDELock(port: 5, pid: 7, ideName: "Visual Studio Code", workspaceFolders: ["/p/ped", "/p/SHREK"])])
+        check("autre Space dès le démarrage : projets retrouvés par les verrous IDE", fresh.first?.folders == ["/p/ped", "/p/SHREK"])
+        check("VS Code sans aucune fenêtre : rien d'inventé", WindowWatcher.withOffscreen(found: [], running: [7], offscreen: [:],
+                                                                                      remembered: [7: [seen]], locks: []).isEmpty)
         let named = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Premiers mots")
         named.apply(["type": "system", "subtype": "session_title_changed", "title": "Nom de Claude Code"])
         named.suggestTitle("Titre de haiku")

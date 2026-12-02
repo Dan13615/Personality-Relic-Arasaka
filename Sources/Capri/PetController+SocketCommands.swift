@@ -55,6 +55,7 @@ extension PetController {
         "debug-alerts": { await $0.commandDebugAlerts($1, $2) },
         "debug-dismiss-alerts": { await $0.commandDebugDismissAlerts($1, $2) },
         "debug-state": { await $0.commandDebugState($1, $2) },
+        "debug-hub": { await $0.commandDebugHub($1, $2) },
     ]
 
     func commandList(_ request: SocketRequest, _ send: @escaping SocketReply) async {
@@ -334,5 +335,13 @@ extension PetController {
         send(["state": String(describing: machine.state), "feet": [feet.x, feet.y],
               "window": NSStringFromRect(panel.frame), "screen": panel.screen?.localizedName ?? "?",
               "paused": view.isPaused])
+    }
+
+    /// Test : ce que voit le radar (autorisation, fenêtres VS Code, dépôts par fenêtre).
+    func commandDebugHub(_ request: SocketRequest, _ send: @escaping SocketReply) async {
+        send(["trusted": hub.trusted, "rawWindows": hub.windows.map { "\($0.title) folders=\($0.folders) focused=\($0.isFocused) frame=\(NSStringFromRect($0.axFrame))" },
+              "screens": hub.screens.map { screen in screen.windows.map { "\($0.window.title) → \($0.groups.map(\.main.name))" } },
+              "front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?",
+              "probe": WindowWatcher.probe()])
     }
 }

@@ -100,18 +100,93 @@ final class WindowWatcher {
 
     // MARK: Lecture (sur `queue`)
 
+    /// Les dernières fenêtres lues par l'Accessibilité, par VS Code (pid) : voir `withOffscreen`.
+    private var remembered: [pid_t: [VSCodeWindow]] = [:]
+
     private func poll() {
         // Sans prompt : on vérifie juste. La fenêtre de macOS n'est demandée qu'une fois, dans start().
         let trusted = AXIsProcessTrusted()
         let found = trusted ? Self.readWindows() : []
-        elements = Dictionary(found.map { ($0.window.id, $0.element) }, uniquingKeysWith: { a, _ in a })
-        let windows = found.map(\.window)
+        for (pid, list) in Dictionary(grouping: found.map(\.window), by: \.pid) { remembered[pid] = list }
+        let running = NSWorkspace.shared.runningApplications.filter { Self.bundleIDs.contains($0.bundleIdentifier ?? "") }.map(\.processIdentifier)
+        let windows = trusted
+            ? Self.withOffscreen(found: found.map(\.window), running: running, offscreen: Self.offscreenBounds(of: running),
+                                 remembered: remembered, locks: IDELock.readAll())
+            : []
+        remembered = remembered.filter { running.contains($0.key) }
+        // Les éléments AX ne servent qu'à « mettre devant » ; ceux des fenêtres d'un autre Space restent les derniers connus.
+        for entry in found { elements[entry.window.id] = entry.element }
+        elements = elements.filter { id, _ in windows.contains { $0.id == id } }
         if let last, last.0 == windows, last.1 == trusted { return }
         last = (windows, trusted)
         DispatchQueue.main.async { [weak self] in self?.onUpdate(windows, trusted) }
     }
 
     /// Lit maintenant les fenêtres de VS Code (il faut l'autorisation d'Accessibilité).
+    // MARK: Fenêtres sur un autre Space
+    //
+    // L'Accessibilité ne renvoie que les fenêtres VS Code du Space (bureau) où tu es. Quand VS Code
+    // est sur un autre Space ou en plein écran et que tu travailles ailleurs, elle répond « 0 fenêtre »,
+    // sans erreur : le radar perdait alors tous tes projets et ne montrait plus que les sessions.
+    // Correction : si VS Code a encore des fenêtres (vues par le serveur de fenêtres, sans leur
+    // titre), on garde les dernières lues ; si Capri vient de démarrer et n'en a jamais lu, on les
+    // reconstruit depuis les verrous IDE de Claude Code (~/.claude/ide/*.lock : les dossiers ouverts).
+
+    /// Les cadres des fenêtres « normales » de chaque VS Code, sur TOUS les Spaces (pas besoin
+    /// de l'autorisation d'enregistrement d'écran : on ne lit ni titre ni contenu).
+    static func offscreenBounds(of pids: [pid_t]) -> [pid_t: [CGRect]] {
+        let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var result: [pid_t: [CGRect]] = [:]
+        for info in list {
+            guard let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pids.contains(pid),
+                  (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict), bounds.width >= 300, bounds.height >= 200 else { continue }
+            result[pid, default: []].append(bounds)
+        }
+        return result
+    }
+
+    /// Les fenêtres à afficher : celles lues par l'Accessibilité, plus, pour chaque VS Code dont
+    /// elle ne voit rien alors qu'il a des fenêtres ailleurs, les dernières connues (ou celles des verrous).
+    static func withOffscreen(found: [VSCodeWindow], running: [pid_t], offscreen: [pid_t: [CGRect]],
+                              remembered: [pid_t: [VSCodeWindow]], locks: [IDELock]) -> [VSCodeWindow] {
+        var result = found
+        for pid in running where !found.contains(where: { $0.pid == pid }) {
+            guard let bounds = offscreen[pid], let frame = bounds.first else { continue }   // vraiment aucune fenêtre
+            if let known = remembered[pid], !known.isEmpty {
+                result += known.map { var window = $0; window.isFocused = false; return window }
+                continue
+            }
+            // Jamais lues (Capri démarrée pendant que VS Code était ailleurs) : une par verrou IDE.
+            let mine = locks.filter { $0.pid == pid }
+            let candidates = mine.isEmpty && running.count == 1 ? locks.filter { $0.ideName.localizedCaseInsensitiveContains("code") } : mine
+            for (index, lock) in candidates.enumerated() where !lock.workspaceFolders.isEmpty {
+                let name = lock.workspaceFolders.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
+                result.append(VSCodeWindow(id: "lock:\(pid):\(lock.port)", pid: pid, title: name,
+                                           axFrame: index < bounds.count ? bounds[index] : frame, folders: lock.workspaceFolders))
+            }
+        }
+        return result
+    }
+
+    /// Diagnostic (commande debug-hub) : ce que l'Accessibilité renvoie pour chaque fenêtre VS Code.
+    static func probe() -> [String] {
+        var lines: [String] = []
+        for app in NSWorkspace.shared.runningApplications where bundleIDs.contains(app.bundleIdentifier ?? "") {
+            let appElement = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(appElement, 0.5)
+            var raw: AnyObject?
+            let error = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &raw)
+            let list = raw as? [AXUIElement] ?? []
+            lines.append("app \(app.processIdentifier) windows err=\(error.rawValue) count=\(list.count)")
+            for window in list {
+                lines.append("  title=\(copy(window, kAXTitleAttribute) as? String ?? "?") subrole=\(copy(window, kAXSubroleAttribute) as? String ?? "?") min=\(copy(window, kAXMinimizedAttribute) as? Bool ?? false) frame=\(frame(of: window).map { NSStringFromRect($0) } ?? "nil")")
+            }
+        }
+        return lines
+    }
+
     static func readWindows() -> [(window: VSCodeWindow, element: AXUIElement)] {
         let locks = IDELock.readAll()
         var raw: [(id: String, pid: pid_t, title: String, frame: CGRect, element: AXUIElement, focused: Bool)] = []
