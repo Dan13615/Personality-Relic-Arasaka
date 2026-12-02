@@ -488,9 +488,7 @@ struct RadarStripView: View {
                 separator
                 Text("Autorise Capri dans Réglages > Confidentialité et sécurité > Accessibilité").foregroundStyle(Theme.text)
                 Button("Ouvrir") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                        NSWorkspace.shared.open(url)
-                    }
+                    if let url = CapriPermission.accessibility.settingsURL { NSWorkspace.shared.open(url) }
                 }
                 .buttonStyle(.plain).fontWeight(.bold).foregroundStyle(Theme.green)
             } else if let session = summary.session {

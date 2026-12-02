@@ -42,14 +42,19 @@ final class WindowWatcher {
     /// Les éléments AX des fenêtres vues au dernier tour, pour pouvoir les mettre au premier plan.
     private var elements: [String: AXUIElement] = [:]
     private var activationObserver: NSObjectProtocol?
-    private var hasPrompted = false
+    /// La fenêtre « Capri souhaite contrôler cet ordinateur » a déjà été montrée une fois
+    /// (gardé entre deux lancements : on ne la remontre plus jamais toute seule).
+    private static let promptedKey = "accessibilityPromptedOnce"
     private var last: ([VSCodeWindow], Bool)?
 
-    /// Demande l'autorisation (une seule fois : macOS affiche alors sa fenêtre « Capri souhaite
-    /// contrôler cet ordinateur… »), puis relit les fenêtres toutes les 2 s.
+    /// Relit les fenêtres toutes les 2 s. La toute première fois que le radar démarre (une seule
+    /// fois dans la vie de l'app, pas à chaque lancement), macOS affiche sa fenêtre « Capri souhaite
+    /// contrôler cet ordinateur… ». Ensuite, c'est le bandeau (« Ouvrir ») ou les Réglages de Capri
+    /// qui proposent d'autoriser : avant, la question revenait à chaque lancement tant que ce
+    /// n'était pas coché.
     func start() {
-        if !hasPrompted {
-            hasPrompted = true
+        if !AXIsProcessTrusted(), !UserDefaults.standard.bool(forKey: Self.promptedKey) {
+            UserDefaults.standard.set(true, forKey: Self.promptedKey)
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
         }

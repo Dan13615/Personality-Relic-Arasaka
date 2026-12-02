@@ -64,8 +64,12 @@ PLIST
 if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Capri Dev"'; then
     echo "▸ Signature avec « Capri Dev »"
     codesign --force --sign "Capri Dev" "$APP"
+    # L'« exigence désignée » est ce que macOS mémorise avec chaque autorisation : même identifiant
+    # + même certificat ⇒ les autorisations survivent à la recompilation. Elle doit rester identique.
+    echo "  $(codesign -d -r- "$APP" 2>&1 | grep designated)"
 else
-    echo "▸ Signature ad hoc (lance Scripts/create-signing-identity.sh pour garder les autorisations)"
+    echo "⚠️  Signature ad hoc : macOS va REDEMANDER les autorisations après chaque compilation."
+    echo "    Lance une fois ./Scripts/create-signing-identity.sh pour une signature stable."
     codesign --force --sign - "$APP"
 fi
 

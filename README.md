@@ -39,7 +39,7 @@ commande suffisent pour `swift build` et `Scripts/run.sh`.
 | Clic (ou ⌃⌥C, n'importe où) | Ouvre ou ferme la bulle de discussion. 3 clics rapides : elle se débat. |
 | Va-et-vient de la souris sur elle | Caresse : yeux en cœur, rebonds, petits cœurs, et une petite réplique. |
 | Glisser | Tu l'attrapes (pose « pull »), elle se débat si tu secoues. Lâchée, elle tombe et s'écrase au sol. |
-| Clic droit / icône de la barre des menus | Menu : Discuter, Nouvelle conversation, Cerveau, Modifier sa personnalité…, Rester tranquille / Reprendre, Dormir, Taille (Petite, Moyenne, Grande, Très grande), Skin (Nouveau, Original, 3D), Quitter. |
+| Clic droit / icône de la barre des menus | Menu court : Discuter, Nouvelle conversation, Rester tranquille / Reprendre, Dormir / Réveiller, **Réglages…** (⌘,), Quitter. Tout le reste (cerveau, modèle, skin, taille, voix, radar, agenda, Google, autorisations, lancer au démarrage) est dans la fenêtre de réglages, qui s'ouvre toute seule au premier lancement. |
 | 3 min sans toucher l'ordi | Elle s'endort. N'importe quelle action la réveille. |
 
 Les clics sur les zones transparentes autour d'elle passent à travers, et cliquer sur elle ne
@@ -47,7 +47,7 @@ retire pas le focus à l'app que tu utilises. Aucune permission macOS n'est dema
 
 ## Capri en 3D
 
-Menu **Skin → 3D** : Capri devient un vrai modèle 3D (style papier découpé, couleurs plates et
+Réglages → **Skin → 3D** : Capri devient un vrai modèle 3D (style papier découpé, couleurs plates et
 contour violet), avec un squelette et des animations faites dans Blender. Au repos elle est
 **debout et de face** ; elle ne se tourne (de 35°) que pendant ses déplacements. Les poses s'inspirent
 de ses apparitions dans *Edgerunners 2* (clip Netflix de sa rencontre avec D, compilations de ses
@@ -180,7 +180,7 @@ Elle lit sa réponse phrase par phrase pendant qu'elle arrive, avec la synthèse
 d'humeur, les lignes d'action, les emoji, le markdown, les adresses web ni le code. Elle se tait
 quand tu appuies sur ■, envoies un nouveau message, coupes le bouton ou lui parles.
 
-Menu → **Voix** : les voix françaises installées sur ton Mac. « Automatique » prend la meilleure
+Réglages → **Services → Voix** : les voix françaises installées sur ton Mac. « Automatique » prend la meilleure
 (Premium, puis Améliorée, puis standard ; française de France et féminine de préférence).
 Pour une voix plus naturelle, télécharge-en une : Réglages Système → Accessibilité → Contenu
 énoncé → Voix du système → Gérer les voix… → Français → une voix « Premium » ou « Améliorée ».
@@ -197,7 +197,7 @@ macOS demande l'accès au micro. Test sans micro : `Capri --listen-selftest fich
 
 ### Modèle Claude et effort
 
-Menu → **Cerveau → Modèle Claude** : la liste vient de ton programme `claude` (les modèles de ton
+Réglages → **Claude → Modèle** : la liste vient de ton programme `claude` (les modèles de ton
 compte, relus au démarrage de Capri ; rien n'est écrit en dur). **Cerveau → Effort** : « Par défaut »
 ou un des niveaux que le modèle choisi accepte (Haiku n'en a pas). Les deux valent dès le message
 suivant. Sonnet reste le défaut : il répond vite (premiers mots en ~2 s).
@@ -227,7 +227,7 @@ Tu peux aussi ajouter `"claudePath" : "/chemin/vers/claude"`. Relance Capri apr�
 ### Sa personnalité
 
 Tout est dans `Persona/capri.md` : sa voix, ses tics, ce qu'elle peut faire ou pas, et les
-humeurs. Menu → « Modifier sa personnalité… » l'ouvre dans TextEdit. Elle relit ce fichier à
+humeurs. Réglages → Claude → « Modifier sa personnalité… » l'ouvre dans TextEdit. Elle relit ce fichier à
 chaque message : enregistre, et sa réponse suivante en tient compte, sans recompiler. Git garde
 l'historique de tes modifications. À chaque message, l'app ajoute la date et l'heure du moment.
 
@@ -294,7 +294,7 @@ ton écran. Côté Claude, elle n'a que SES outils + la recherche et la lecture 
 
 ### Son navigateur
 
-Menu → « Navigateur de Capri » : une fenêtre de navigation à son style. Barre d'adresse (adresse ou
+Réglages → Capri → « Ouvrir le navigateur de Capri » : une fenêtre de navigation à son style. Barre d'adresse (adresse ou
 recherche), précédent, suivant, recharger, et « Ouvrir dans mon navigateur ». Elle peut l'utiliser
 elle-même pour te montrer une page, et la lire. Moteur de recherche : `searchURL` dans settings.json.
 
@@ -305,7 +305,7 @@ Capri passe par l'agenda du Mac (EventKit) : pas d'API Google, pas de connexion 
 Google → coche « Calendriers ». Ses agendas apparaissent alors dans Capri et se synchronisent dans
 les deux sens : un rappel créé par Capri arrive dans Google Agenda, donc ton téléphone sonne aussi.
 
-- Menu → « Agenda des rappels » : choisis l'agenda où elle crée les rappels (par défaut : l'agenda
+- Réglages → Services → « Agenda des rappels » : choisis l'agenda où elle crée les rappels (par défaut : l'agenda
   principal Google, sinon l'agenda par défaut du Mac).
 - Quand un événement arrive, elle se téléporte en glitch en haut à gauche de l'écran et t'explique
   la notification dans une bulle : « OK », « Dans 5 min » ou « Ouvrir » (le lien de visio s'il y en
@@ -343,7 +343,7 @@ Gmail, Google Agenda, Drive, Docs, Sheets, Slides, Slack, Supabase, Figma, Expo,
   avec le détail en français (destinataire, sujet, début du texte, requête SQL…) et trois boutons :
   « Autoriser une fois », « Toujours pour cet outil », « Refuser ». Sans réponse en 2 min : refusé.
 - **Destructif** (supprimer, fusionner, exécuter du SQL, déployer…) : demande TOUJOURS, sans « Toujours ».
-- Menu → **« Autorisations… »** : la liste des outils autorisés « toujours » ; un clic en retire un.
+- Réglages → **MCP → « Autorisations permanentes »** : la liste des outils autorisés « toujours », avec un bouton « Retirer ».
 
 Pour ses rappels, notes et tâches, elle garde ses propres outils (sinon ses notifications ne
 marcheraient pas). Elle n'a toujours ni terminal, ni accès direct aux fichiers.
@@ -370,7 +370,7 @@ secrets, et ne sortent sur le réseau que vers GitHub, npm et PyPI.
 | `git push`, `rm`, `reset --hard`, `clean`, suppression de branche, `--force`, réécriture d'historique, installations (brew, npm -g, pip…), chemins hors de ~/Project | carte **à chaque fois**, sans « Toujours » |
 | `sudo`, fichiers secrets (.env, clés, ~/.ssh…), fichiers hors de ~/Project | refusé |
 
-Sans réponse en 2 min : refusé. Les « Toujours » se retirent dans le menu « Autorisations… ».
+Sans réponse en 2 min : refusé. Les « Toujours » se retirent dans Réglages → MCP.
 Les textes longs (diffs, commandes) se replient dans la bulle (« Voir tout »).
 Tes commits restent signés avec ta clé GPG (le bac à sable laisse git parler à ton agent gpg).
 Elle ne pousse jamais sans que tu le demandes, et ne commite jamais de secrets.
@@ -378,9 +378,19 @@ Pour couper ces pouvoirs : `"devPowers" : false` dans settings.json.
 
 ### Les autorisations macOS
 
-La première fois qu'elle en a besoin, macOS demande pour « Capri » : l'accès à l'agenda, et à
-chacun des dossiers Téléchargements, Documents et Bureau. Tu peux tout revoir dans Réglages Système
-→ Confidentialité et sécurité.
+Capri ne demande une autorisation qu'au moment où une fonction en a besoin : l'agenda quand elle
+crée un rappel (ou quand tu cliques « Autoriser »), le micro au premier clic sur 🎙, chacun des
+dossiers Téléchargements, Documents et Bureau quand elle y cherche un fichier, l'Accessibilité la
+toute première fois que le radar s'allume (une seule fois dans la vie de l'app : ensuite c'est le
+bouton du bandeau ou des réglages). Réglages de Capri → **Autorisations** montre l'état de chacune
+(✓ accordée, ○ pas encore demandée, ✗ refusée) avec un bouton pour la demander ou ouvrir la bonne
+page de Réglages Système.
+
+Pourquoi elles revenaient : (1) le radar redemandait l'Accessibilité à chaque lancement tant
+qu'elle n'était pas cochée (corrigé) ; (2) une ancienne entrée « Capri » signée ad hoc reste dans
+Réglages Système et ne correspond plus à la signature « Capri Dev » : retire-la (−) puis
+relance Capri, qui redemandera une fois ; (3) lancée depuis un Terminal (autotests), c'est le
+Terminal que macOS interroge, pas Capri.app.
 
 Pour que ces autorisations survivent aux recompilations, Capri doit être signée avec une identité
 stable. Lance une fois `./Scripts/create-signing-identity.sh` : il crée un certificat local
@@ -487,8 +497,8 @@ lance un agent sur une COPIE de la session (`--resume <id> --fork-session`), san
 celle que VS Code a ouverte.
 
 **Autorisation d'Accessibilité.** Pour lire le titre et la position des fenêtres de VS Code (et
-les mettre devant), macOS exige l'autorisation d'Accessibilité. Capri la demande une seule fois,
-quand le radar s'allume ; tant qu'elle manque, le bandeau affiche « Autorise Capri dans Réglages >
+les mettre devant), macOS exige l'autorisation d'Accessibilité. Capri la demande une seule fois
+dans la vie de l'app, la première fois que le radar s'allume ; tant qu'elle manque, le bandeau affiche « Autorise Capri dans Réglages >
 Confidentialité et sécurité > Accessibilité » avec un bouton qui ouvre la bonne page. Avec la
 signature « Capri Dev » (voir plus bas), l'autorisation survit aux recompilations.
 
@@ -540,7 +550,8 @@ Capri/
     ├── PetScene.swift            # l'affichage SpriteKit et tous les effets
     ├── PetPanel.swift            # la fenêtre transparente + la vue qui reçoit la souris
     ├── Watchers.swift            # surveille la souris (clics à travers, caresses) et l'inactivité
-    ├── CapriMenu.swift           # le menu (clic droit et barre des menus)
+    ├── CapriMenu.swift           # le menu court (clic droit et barre des menus)
+    ├── SettingsWindow.swift      # la fenêtre de réglages (SwiftUI)
     ├── Chat/
     │   ├── ChatBrain.swift       # le protocole « cerveau » et les erreurs
     │   ├── ClaudeBrain.swift     # cerveau Claude : lance `claude` et lit son flux JSON
