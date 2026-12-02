@@ -28,21 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: PetController?
     private var menu: CapriMenu?
 
-    /// Quitter Capri avec des agents au travail : on demande d'abord (leurs sessions restent reprenables).
+    /// Quitter Capri n'arrête plus les agents : leur gardien garde `claude` en vie (AgentHost.swift),
+    /// et Capri se reconnecte à la prochaine ouverture. On enregistre juste où les retrouver.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let controller, !controller.agentManager.running.isEmpty else {
-            controller?.agentManager.agents.forEach { $0.terminate() }
-            return .terminateNow
-        }
-        let count = controller.agentManager.running.count
-        let alert = NSAlert()
-        alert.messageText = count == 1 ? "Un agent travaille encore" : "\(count) agents travaillent encore"
-        alert.informativeText = "Quitter Capri les arrête. Leurs sessions restent reprenables (claude --resume, ou « Continuer dans le terminal »)."
-        alert.addButton(withTitle: "Quitter quand même")
-        alert.addButton(withTitle: "Annuler")
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
-        controller.agentManager.agents.forEach { $0.terminate() }
+        controller?.agentManager.persistNow()
         return .terminateNow
     }
 
@@ -82,6 +71,10 @@ MainActor.assumeIsolated {
     // Mode relais MCP : lancé par `claude` pour accéder aux pouvoirs de Capri (voir ToolServer.swift).
     if arguments.contains("--mcp-server") {
         MCPServer.run()
+    }
+    // Le gardien d'un agent (voir AgentHost.swift) : lance claude et lui survit à Capri.
+    if let index = arguments.firstIndex(of: "--agent-host"), index + 1 < arguments.count {
+        AgentHost.runHost(directory: arguments[index + 1])
     }
     if let index = arguments.firstIndex(of: "--listen-selftest") {
         ListenSelfTest.run(file: index + 1 < arguments.count ? arguments[index + 1] : nil)

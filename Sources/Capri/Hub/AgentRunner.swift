@@ -141,8 +141,8 @@ final class AgentRunner: ObservableObject, Identifiable {
     /// Vrai quand sa vue d'avancée est ouverte : pas d'alerte, et la lumière verte passe au gris.
     var isViewed = false { didSet { if isViewed, light == .finished { light = .idle } } }
 
-    private var process: Process?
-    private var input: FileHandle?
+    /// Le lien vers son gardien (le processus qui garde `claude` en vie, voir AgentHost.swift).
+    private var link: AgentHostLink?
     /// Le découpeur de la sortie en lignes JSON (voir AgentStream.swift).
     private var lines = StreamJSONLines()
     private var stopRequested = false
@@ -199,7 +199,7 @@ final class AgentRunner: ObservableObject, Identifiable {
     /// Une relance (message de suivi). Si le programme est fermé, on le relance avec --resume.
     func send(_ prompt: String, display: String? = nil, executable: URL, mcpConfig: String?) {
         append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: display ?? prompt))
-        if process?.isRunning != true {
+        if !isRunning {
             guard let sessionID else { fail("Session introuvable : impossible de reprendre."); return }
             let context = Self.context(folder: folder, repo: repo, changedFiles: [], persona: usePersona)
             var current = options
@@ -211,41 +211,46 @@ final class AgentRunner: ObservableObject, Identifiable {
         write(prompt)
     }
 
+    /// Lance `claude` par son gardien (voir AgentHost.swift) : il survit à la fermeture de Capri.
     private func launch(executable: URL, arguments: [String], directory: String? = nil) {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        process.currentDirectoryURL = URL(fileURLWithPath: directory ?? folder)
-        process.environment = ClaudeCLI.environment(for: executable)
-        let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
-        process.standardInput = stdin
-        process.standardOutput = stdout
-        process.standardError = stderr
-        // Lecture de la sortie au fil de l'eau (sur un fil d'arrière-plan), traitée sur le fil principal.
-        stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(data) } }
-        }
-        stderr.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let text = String(decoding: handle.availableData, as: UTF8.self)
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.stderrTail = String(((self?.stderrTail ?? "") + text).suffix(2000)) } }
-        }
-        process.terminationHandler = { [weak self] finished in
-            let status = finished.terminationStatus
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ended(status: status) } }
-        }
+        let launch = AgentLaunch(executable: executable.path, arguments: arguments, directory: directory ?? folder,
+                                 environment: ClaudeCLI.environment(for: executable))
         do {
-            try process.run()
+            attach(try AgentHostLink.launch(launch))
         } catch {
             fail("Impossible de lancer claude : \(error.localizedDescription)")
             return
         }
-        self.process = process
-        self.input = stdin.fileHandleForWriting
-        isRunning = true
         cumulativeCost = 0
         stopRequested = false
     }
+
+    /// Branche les rappels du gardien (données, fin) sur cet agent.
+    private func attach(_ link: AgentHostLink) {
+        link.onData = { [weak self] data in self?.receive(data) }
+        link.onExit = { [weak self] status, errors in
+            self?.stderrTail = errors
+            self?.ended(status: status)
+        }
+        self.link = link
+        isRunning = true
+    }
+
+    /// Après une relance de Capri : se rebrancher sur son claude s'il tourne encore.
+    /// Les demandes d'autorisation arrivées pendant l'absence de Capri sont réaffichées.
+    func reattach(hostDirectory: String) {
+        guard let link = AgentHostLink.reattach(hostDirectory) else { return }
+        attach(link)
+        let state = link.unansweredRequests()
+        // Les entrées « ⏸ Interrompue… » n'ont plus de sens : il travaille toujours.
+        entries.removeAll { $0.kind == .notice && $0.text.hasPrefix("⏸") }
+        light = state.turnFinished ? .idle : .working
+        for request in state.requests { apply(request) }
+        append(AgentEntry(id: UUID().uuidString, kind: .notice, text: "↻ Toujours en marche : Capri s'est reconnectée."))
+    }
+
+    /// Le dossier de son gardien (enregistré dans agents.json pour se reconnecter après une relance).
+    var hostDirectory: String? { isRunning ? link?.directory.path : nil }
 
     private func write(_ prompt: String) {
         let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": [["type": "text", "text": prompt]]]]
@@ -255,16 +260,19 @@ final class AgentRunner: ObservableObject, Identifiable {
     }
 
     private func writeJSON(_ object: [String: Any]) {
-        guard let input, var data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        guard let link, var data = try? JSONSerialization.data(withJSONObject: object) else { return }
         data.append(0x0A)
-        do { try input.write(contentsOf: data) } catch { fail("Écriture impossible vers claude : \(error.localizedDescription)") }
+        link.write(data)
+        // Une réponse d'autorisation est notée : après une relance, on ne la reposera pas.
+        if object["type"] as? String == "control_response",
+           let id = (object["response"] as? [String: Any])?["request_id"] as? String { link.noteAnswered(id) }
     }
 
     /// Stop : on interrompt le tour en cours (comme Échap dans le terminal). Un 2e Stop ferme le programme.
     func stop() {
-        guard let process, process.isRunning else { return }
+        guard let link, isRunning else { return }
         if stopRequested {
-            process.terminate()
+            link.terminate()
             return
         }
         stopRequested = true
@@ -273,16 +281,14 @@ final class AgentRunner: ObservableObject, Identifiable {
         append(AgentEntry(id: UUID().uuidString, kind: .notice, text: "■ Interrompu"))
     }
 
-    /// Ferme le programme (fermeture du radar, de Capri, ou ✕ sur l'agent).
+    /// Ferme le programme (✕ sur l'agent). Quitter Capri, lui, ne l'arrête plus.
     func terminate() {
-        try? input?.close()
-        process?.terminate()
+        link?.terminate()
     }
 
     private func ended(status: Int32) {
         isRunning = false
-        process = nil
-        input = nil
+        link = nil
         if light == .working || light == .waiting {
             if stopRequested {
                 light = .error
@@ -532,7 +538,7 @@ final class AgentRunner: ObservableObject, Identifiable {
         return SavedAgent(sessionID: sessionID, folder: folder, workingDirectory: workingDirectory, title: title,
                           model: options.model, effort: options.effort, mode: mode, persona: usePersona,
                           newWorktree: options.newWorktree, createdAt: startedAt, lastActivity: lastActivity,
-                          state: light.stored, tabOpen: tabOpen, selected: selected)
+                          state: light.stored, tabOpen: tabOpen, selected: selected, hostDirectory: hostDirectory)
     }
 
     private func append(_ entry: AgentEntry) {
@@ -682,7 +688,7 @@ final class AgentRunner: ObservableObject, Identifiable {
     func setMode(_ newMode: String) {
         guard !newMode.isEmpty, newMode != mode else { return }
         mode = newMode
-        if process?.isRunning == true {
+        if isRunning {
             writeJSON(["type": "control_request", "request_id": UUID().uuidString,
                        "request": ["subtype": "set_permission_mode", "mode": newMode]])
         }

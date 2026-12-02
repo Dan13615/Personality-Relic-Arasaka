@@ -19,6 +19,8 @@ struct SavedAgent: Codable, Equatable {
     var state: String
     var tabOpen: Bool
     var selected: Bool
+    /// Le dossier du gardien si son `claude` tournait encore quand Capri s'est fermée (voir AgentHost.swift).
+    var hostDirectory: String? = nil
 }
 
 /// ~/Library/Application Support/Capri/agents.json : écrit d'un coup (fichier temporaire puis

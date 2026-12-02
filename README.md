@@ -485,8 +485,10 @@ secrets (.env, clés, ~/.ssh…), sudo et tout fichier hors du dossier de l'agen
 sur une carte (sans réponse en 10 min : refusé), avec une alerte si sa vue est fermée. Ses commits
 n'ont pas de « Co-Authored-By: Claude ». Les agents utilisent le `claude` le plus récent installé
 (Homebrew, ~/.local/bin ou celui de l'extension VS Code) ; `claudePath` dans les réglages reste
-prioritaire. Quitter Capri avec un agent au travail demande confirmation (la session reste
-reprenable).
+prioritaire. Quitter Capri n'arrête plus les agents : chacun a un petit
+« gardien » (`Capri --agent-host`, voir `AgentHost.swift`) qui garde `claude` en vie et écrit
+son flux dans ~/Library/Application Support/Capri/agents/<id>/. À la relance, Capri s'y
+reconnecte (et réaffiche une demande d'autorisation arrivée pendant son absence).
 
 Les sessions Claude que Capri n'a pas lancées (chats VS Code, terminal) ont aussi leur lumière,
 d'après `claude agents --json` et les hooks. Un clic ouvre leur conversation EN DIRECT dans le panneau
@@ -496,8 +498,24 @@ pour leur fenêtre. Quand la session est au repos, le champ du bas devient « Co
 lance un agent sur une COPIE de la session (`--resume <id> --fork-session`), sans jamais écrire dans
 celle que VS Code a ouverte.
 
+**Changements d'un agent.** Dans le panneau, « Discussion | Changements » : les fichiers modifiés
+dans son dossier (ou son worktree) avec leur diff, « Committer » (git add -A + commit, avec ton
+identité et ta signature habituelles, rien n'est poussé) et « Annuler ce fichier » (avec
+confirmation ; un fichier nouveau va à la Corbeille).
+
+**PR et CI.** Si `gh` est installé et connecté, chaque branche de l'arbre affiche sa PR et l'état
+de sa CI (« #42 ✓ », « ✗ », « ◐ ») ; clic = la page GitHub. Une alerte prévient quand une CI casse.
+
+**Durée et coût.** Chaque session affiche ses tours, sa durée et son coût, et le bandeau déplié
+le total du jour. Avec un abonnement, ce coût n'est pas facturé : c'est l'équivalent API.
+
+**Ranger les worktrees.** « Ranger les worktrees d'agents… » (bandeau déplié) propose de supprimer
+les worktrees .claude/worktrees/ où aucun agent ne tourne. Ceux qui ont des fichiers non commités
+ou des commits non poussés sont gardés, sauf si tu coches « Forcer ». Une branche non fusionnée
+n'est jamais supprimée.
+
 **Joindre des fichiers.** Dans la zone de prompt (nouvelle discussion ou réponse), glisse des
-fichiers depuis le Finder, ou clique sur 📎 pour les choisir. Claude reçoit le chemin et le
+fichiers depuis le Finder, clique sur 📎 pour les choisir, ou colle une capture d'écran avec ⌘V. Claude reçoit le chemin et le
 contenu : un petit fichier texte en entier, un gros log seulement sa fin (150 Ko, là où sont les
 erreurs récentes), un fichier binaire (image, PDF) juste son chemin. Le journal affiche « 📎 nom ».
 

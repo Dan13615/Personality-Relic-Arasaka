@@ -161,11 +161,15 @@ final class AgentManager: ObservableObject {
             let transcript = Self.transcriptURL(sessionID: saved.sessionID).map { Self.readTranscript($0) } ?? []
             let agent = AgentRunner.restored(saved, transcript: transcript)
             track(agent)
+            // Son claude tourne peut-être encore (Capri fermée pendant qu'il travaillait) : on se rebranche.
+            if let host = saved.hostDirectory { agent.reattach(hostDirectory: host) }
             agents.append(agent)
             if saved.tabOpen { tabs.append(agent) }
             if saved.selected { selected = agent }
         }
         agents.sort { $0.lastActivity > $1.lastActivity }
+        // Les gardiens d'agents finis pendant que Capri était fermée : leurs fichiers ne servent plus.
+        AgentHost.cleanStale(keeping: Set(agents.compactMap(\.hostDirectory)))
         if !agents.isEmpty { log.notice("Sessions retrouvées : \(self.agents.count)") }
         return (tabs, selected)
     }

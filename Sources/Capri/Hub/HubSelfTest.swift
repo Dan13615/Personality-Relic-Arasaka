@@ -186,6 +186,44 @@ enum HubSelfTest {
               && CIWatcher.rollup([]) == .none)
         check("CI : lancements gh run list", CIWatcher.runState(status: "completed", conclusion: "failure") == .failure
               && CIWatcher.runState(status: "in_progress", conclusion: nil) == .running)
+        // Le gardien d'agent : /bin/cat joue le rôle de claude (il renvoie ce qu'on lui écrit).
+        // On écrit, on lit, on « ferme Capri » (on lâche le lien), on se reconnecte, on arrête.
+        func spin(until done: () -> Bool, seconds: Double = 5) {
+            let deadline = Date().addingTimeInterval(seconds)
+            while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        }
+        if let first = try? AgentHostLink.launch(AgentLaunch(executable: "/bin/cat", arguments: [], directory: "/tmp",
+                                                             environment: ProcessInfo.processInfo.environment)) {
+            var received = Data()
+            first.onData = { received.append($0) }
+            first.write(Data("{\"type\":\"system\",\"subtype\":\"init\"}\n".utf8))
+            spin { String(decoding: received, as: UTF8.self).contains("init") }
+            check("gardien : claude reçoit et répond par les fichiers", String(decoding: received, as: UTF8.self).contains("init"))
+            let hostDir = first.directory.path
+            first.write(Data("{\"type\":\"control_request\",\"request_id\":\"r1\",\"request\":{}}\n".utf8))
+            spin(until: { false }, seconds: 0.5)
+            // « Capri se ferme » : le lien est débranché, le gardien continue.
+            first.detach()
+            let survivor = AgentHostLink.reattach(hostDir)
+            check("gardien : toujours vivant après la « fermeture », reconnexion possible", survivor != nil)
+            check("gardien : la demande d'autorisation sans réponse est retrouvée",
+                  survivor?.unansweredRequests().requests.first?["request_id"] as? String == "r1")
+            if let survivor {
+                var again = Data(), exited = false
+                survivor.onData = { again.append($0) }
+                survivor.onExit = { _, _ in exited = true }
+                survivor.noteAnswered("r1")
+                survivor.write(Data("{\"type\":\"result\"}\n".utf8))
+                spin { String(decoding: again, as: UTF8.self).contains("result") }
+                check("gardien : après reconnexion, on lit la suite", String(decoding: again, as: UTF8.self).contains("result")
+                      && survivor.unansweredRequests().requests.isEmpty)
+                survivor.terminate()
+                spin { exited }
+                check("gardien : arrêt propre, dossier nettoyé", exited && !FileManager.default.fileExists(atPath: hostDir))
+            }
+        } else {
+            check("gardien : lancement", false)
+        }
         let named = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Premiers mots")
         named.apply(["type": "system", "subtype": "session_title_changed", "title": "Nom de Claude Code"])
         named.suggestTitle("Titre de haiku")
