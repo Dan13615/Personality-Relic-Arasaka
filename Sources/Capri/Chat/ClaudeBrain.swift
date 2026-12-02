@@ -180,13 +180,15 @@ final class ClaudeBrain: ChatBrain {
 
     private func run(message: String, systemPrompt: String,
                      continuation: AsyncThrowingStream<BrainEvent, Error>.Continuation) async throws {
-        guard let executable = ClaudeLocator.find(settings: settings()) else { throw BrainError.claudeNotFound }
+        // Le même `claude` que les agents (le plus récent) ; si la recherche de démarrage n'est pas
+        // finie, on l'attend ici sans bloquer l'interface.
+        guard let executable = await ClaudeCLI.shared.findURL(settings: settings()) else { throw BrainError.claudeNotFound }
 
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments(message: message, systemPrompt: systemPrompt)
         process.currentDirectoryURL = Self.workingDirectory
-        var environment = ClaudeLocator.environment(for: executable)
+        var environment = ClaudeCLI.environment(for: executable)
         environment["MCP_TOOL_TIMEOUT"] = "600000"   // 10 min : le temps de confirmer un Raccourci
         process.environment = environment
         process.standardInput = FileHandle.nullDevice   // sinon claude attend 3 s une entrée
@@ -286,58 +288,5 @@ final class ClaudeBrain: ChatBrain {
         }
         sessionID = newSessionID ?? sessionID
         history.append((message, replyText))
-    }
-}
-
-/// Trouve le programme `claude`.
-/// Une app lancée depuis le Finder n'hérite pas du PATH de ton Terminal : il faut chercher nous-mêmes.
-@MainActor
-enum ClaudeLocator {
-    private static var cached: URL?
-
-    static func find(settings: CapriSettings) -> URL? {
-        if let cached { return cached }
-        var candidates: [String] = []
-        if let path = settings.claudePath { candidates.append(path) }
-        if let fromShell = askLoginShell() { candidates.append(fromShell) }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        candidates += [
-            "\(home)/.local/bin/claude",
-            "\(home)/.claude/local/claude",
-            "/opt/homebrew/bin/claude",
-            "/usr/local/bin/claude",
-        ]
-        let found = candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
-        cached = found.map { URL(fileURLWithPath: $0) }
-        return cached
-    }
-
-    /// Demande à un shell « de connexion » (qui lit ton .zprofile/.zshrc) où se trouve claude.
-    private static func askLoginShell() -> String? {
-        let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: shell)
-        process.arguments = ["-lc", "command -v claude"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        // Pas plus de 3 s : un shell mal configuré ne doit pas bloquer Capri.
-        let deadline = Date().addingTimeInterval(3)
-        while process.isRunning && Date() < deadline { usleep(20_000) }
-        if process.isRunning { process.terminate(); return nil }
-        let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        // On garde la dernière ligne qui ressemble à un chemin (le profil peut afficher d'autres choses).
-        return text.split(separator: "\n").map(String.init).last { $0.hasPrefix("/") }
-    }
-
-    /// Variables d'environnement pour claude, avec un PATH raisonnable.
-    static func environment(for executable: URL) -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let extra = [executable.deletingLastPathComponent().path, "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
-        env["PATH"] = (extra + [env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"]).joined(separator: ":")
-        return env
     }
 }

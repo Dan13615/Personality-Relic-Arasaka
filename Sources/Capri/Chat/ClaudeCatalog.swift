@@ -24,8 +24,8 @@ enum ClaudeCatalog {
 
     /// Demande la liste à `claude` (quelques secondes), et la garde sur disque.
     static func refresh(settings: CapriSettings) async -> [ClaudeModelInfo]? {
-        guard let executable = ClaudeLocator.find(settings: settings) else { return nil }
-        let environment = ClaudeLocator.environment(for: executable)
+        guard let executable = await ClaudeCLI.shared.findURL(settings: settings) else { return nil }
+        let environment = ClaudeCLI.environment(for: executable)
         let workingDirectory = ClaudeBrain.workingDirectory
         let models: [ClaudeModelInfo]? = await Task.detached {
             let process = Process()

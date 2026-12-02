@@ -400,6 +400,122 @@ MCP (le même programme Capri, lancé avec `--mcp-server`) qui relaie chaque app
 socket dans `~/Library/Application Support/Capri/`. C'est donc toujours l'app qui agit, avec SES
 autorisations macOS. Ollama pourra plus tard utiliser le même registre avec son API d'outils.
 
+## Le radar (tour de contrôle, étape 1)
+
+Un bandeau néon, en haut de chaque écran juste sous la barre des menus, qui montre les fenêtres
+VS Code de CET écran : une pastille par fenêtre, « dépôt · branche · N modifiés » (↑/↓ = commits
+en avance/retard sur la branche suivie). Survole-le (ou clique) pour le déplier : chaque dépôt avec
+ses worktrees (⎇) et ses sous-modules (◫), le dossier ouvert en vert. Un clic sur une ligne met
+la fenêtre VS Code correspondante au premier plan. Le radar ne fait que LIRE : aucune commande git
+n'écrit dans tes dépôts (`GIT_OPTIONAL_LOCKS=0`, jamais de fetch ni de checkout).
+
+On l'allume ou l'éteint avec « Radar » dans le menu de Capri (réglage `radar` de settings.json).
+
+**Radar allumé = Capri cachée.** L'avatar disparaît (son affichage et sa machine à états se
+mettent en pause : zéro calcul). La pastille « CAPRI » à gauche de chaque bandeau la remplace :
+un clic ouvre la discussion juste sous le bandeau de cet écran, « ⋯ » ou un clic droit ouvre son
+menu habituel (avec « Radar » pour la faire revenir). ⌃⌥C et ⌃⌥V marchent toujours, et une carte
+d'autorisation (dev, connecteurs) ouvre la bulle sous le bandeau. Radar éteint : tout redevient
+comme avant.
+
+**Les alertes descendent du bandeau**, sur l'écran de la souris (la plus récente en haut, 3 au
+plus, les autres attendent) :
+- rappel d'agenda (OK / Dans 5 min / Ouvrir, fermeture seule après 10 min, rien pour un événement
+  commencé depuis plus de 15 min) ;
+- « Capri a répondu » quand sa réponse arrive bulle fermée ;
+- « Claude a fini · dépôt (branche) » quand une session Claude Code (VS Code, terminal, arrière-plan…)
+  termine son tour, avec le début de sa réponse ; « Claude attend ta permission · dépôt » quand elle
+  attend ton accord. « Ouvrir » met devant la fenêtre VS Code de la session (ou le terminal). Rien
+  si tu regardes déjà cette fenêtre. Ces alertes sont sur l'écran de la fenêtre VS Code concernée.
+
+**Suivre mes sessions Claude** (menu, activé par défaut) ajoute dans `~/.claude/settings.json`
+deux hooks `Stop` et `Notification` (`"async": true` : Claude n'attend pas). Ils appellent un petit
+script autonome, `~/Library/Application Support/Capri/claude-hook.sh`, qui transmet l'événement à
+Capri par la socket `hooks.sock`, et sort aussitôt sans rien dire si Capri est fermée. Le fichier
+d'origine est gardé dans `~/.claude/settings.json.bak-capri` ; décocher le menu retire exactement
+ces deux entrées. Le cerveau de Capri lance `claude` avec `--setting-sources ""` : ses propres
+réponses ne déclenchent pas ces hooks.
+
+Pour tester sans toucher à ton agenda : `{"op":"debug-alert"}` sur la socket `capri.sock` affiche
+un faux rappel, `{"op":"debug-alerts"}` liste les alertes et le dernier hook reçu.
+
+**Un seul encart.** Il n'y a plus qu'UN bandeau, sur l'écran où tu travailles (celui de la fenêtre
+au premier plan, après 1 s de stabilité ; ou l'écran choisi dans le menu « Écran du bandeau »). Replié,
+il dit « CAPRI · session · branche » : la lumière et le nom de la session la plus importante (celle
+qui attend ta permission, sinon celle de la fenêtre VS Code de devant si elle travaille, sinon ton
+dernier agent, sinon la dernière session), et « +N » pour les autres. Sans session : le dépôt de la
+fenêtre VS Code de devant. Survol ou clic : il se déplie DANS le même encart, avec les sessions puis
+les dépôts, worktrees et sous-modules de tous les écrans, et « ＋ Nouvel agent… ».
+
+**Les discussions à droite.** Une discussion avec le code s'ouvre dans un panneau collé au bord droit
+de l'écran du bandeau : un quart de sa largeur (au moins 360 points), toute la hauteur utile. Un
+onglet par discussion ; ⇥ ou Échap le masque (les agents continuent, leur lumière reste dans le
+bandeau). Une nouvelle discussion s'y ouvre aussi : en haut où l'agent va travailler, en bas le
+prompt et ses réglages, comme dans le chat de l'extension VS Code.
+
+**Lancer un agent depuis le radar.** Déplie le bandeau et clique sur un dépôt, un worktree ou
+sa branche : une nouvelle discussion s'ouvre dans le panneau de droite. Écris ce que l'agent doit faire, choisis le
+modèle, l'effort, le mode (Normal = il demande avant de modifier ou de lancer une commande ;
+Modifs auto ; Plan ; Auto) et, si tu veux l'isoler, « Nouveau worktree » (il travaille alors dans
+`.claude/worktrees/` de ce dépôt). ⌘↩ lance, Échap ferme. Tes derniers choix sont gardés. Le petit
+↗ au bout d'une ligne met la fenêtre VS Code devant. « CAPRI » déplie le bandeau.
+
+Un agent, c'est un vrai `claude` lancé par Capri dans ce dossier, avec TES réglages et les
+CLAUDE.md du projet, plus un court contexte (dépôt, branche, worktree, fichiers modifiés). Sa
+**lumière** apparaît sur la pastille de la fenêtre et sur la ligne du dépôt, avec son titre :
+cyan qui pulse = il travaille, orange = il attend ta permission, vert = fini, rouge = erreur ou
+arrêté. Un clic ouvre sa **vue d'avancée**, comme dans l'extension VS Code : ton prompt, son texte
+au fil de l'eau, chaque outil sur une ligne (fichier lu, modification avec +/− et le diff à
+déplier, commande avec sa sortie), sa liste de tâches cochée, les cartes d'autorisation, le
+résultat avec la durée et le coût. En bas : répondre (relance), ■ Stop (interrompt le tour ; un 2e
+clic ferme le programme), ⤢ VS Code, >_ « Continuer dans le terminal » (`claude --resume`), 🗑.
+
+Ses autorisations : les règles Claude Code du projet s'appliquent ; Capri refuse d'office les
+secrets (.env, clés, ~/.ssh…), sudo et tout fichier hors du dossier de l'agent ; le reste arrive
+sur une carte (sans réponse en 10 min : refusé), avec une alerte si sa vue est fermée. Ses commits
+n'ont pas de « Co-Authored-By: Claude ». Les agents utilisent le `claude` le plus récent installé
+(Homebrew, ~/.local/bin ou celui de l'extension VS Code) ; `claudePath` dans les réglages reste
+prioritaire. Quitter Capri avec un agent au travail demande confirmation (la session reste
+reprenable).
+
+Les sessions Claude que Capri n'a pas lancées (chats VS Code, terminal) ont aussi leur lumière,
+d'après `claude agents --json` et les hooks. Un clic ouvre leur conversation EN DIRECT dans le panneau
+de droite (lue dans leur transcript, `~/.claude/projects/…/<session>.jsonl`), avec le même rendu
+que tes agents, en lecture seule (« session Visual Studio Code », « session Terminal »…) et « Ouvrir ↗ »
+pour leur fenêtre. Quand la session est au repos, le champ du bas devient « Continuer ici » : Capri
+lance un agent sur une COPIE de la session (`--resume <id> --fork-session`), sans jamais écrire dans
+celle que VS Code a ouverte.
+
+**Autorisation d'Accessibilité.** Pour lire le titre et la position des fenêtres de VS Code (et
+les mettre devant), macOS exige l'autorisation d'Accessibilité. Capri la demande une seule fois,
+quand le radar s'allume ; tant qu'elle manque, le bandeau affiche « Autorise Capri dans Réglages >
+Confidentialité et sécurité > Accessibilité » avec un bouton qui ouvre la bonne page. Avec la
+signature « Capri Dev » (voir plus bas), l'autorisation survit aux recompilations.
+
+**Le titre des fenêtres VS Code.** Le radar retrouve le dossier d'une fenêtre grâce à son titre,
+qui contient le chemin complet avec ce réglage VS Code (déjà ajouté, l'ancien fichier est gardé dans
+`settings.json.bak-capri`) :
+
+```json
+"window.title": "${dirty}${activeEditorShort}${separator}${rootName}${separator}${rootPath}"
+```
+
+Pour un espace de travail à plusieurs dossiers, il lit le fichier `.code-workspace`, ou à défaut
+les dossiers notés par l'extension Claude Code dans `~/.claude/ide/*.lock` (sans jamais lire le
+jeton secret qu'ils contiennent).
+
+**Comment ça marche.** `Hub/WindowWatcher` lit les fenêtres toutes les 2 s (et dès que tu changes
+d'app), `Hub/GitWatcher` lit git en arrière-plan quand FSEvents signale un changement dans un
+dossier .git (branche, commit, index, worktree), plus un tour toutes les 30 s ; `Hub/Hub` range tout
+par écran → fenêtre → dépôt → worktrees ; `Hub/RadarStrip` dessine un bandeau par écran.
+
+```bash
+build/Capri.app/Contents/MacOS/Capri --hub-selftest
+```
+
+affiche les verrous IDE (sans le jeton), l'état git des dossiers trouvés (regroupés) et, si
+l'Accessibilité est autorisée, les fenêtres VS Code avec leur écran.
+
 ## Organisation des fichiers
 
 ```
@@ -449,6 +565,20 @@ Capri/
     │   ├── ConnectorGate.swift   # le portier des connecteurs claude.ai (confirmations)
     │   ├── GoogleAuth.swift      # connexion Google (OAuth + PKCE, jeton dans le Trousseau)
     │   └── GoogleTools.swift     # Carnet de Capri (Google Docs) et Google Tasks
+    ├── Hub/                      # la tour de contrôle (étape 1 : le radar)
+    │   ├── IDELocks.swift        # lit ~/.claude/ide/*.lock (sans le jeton)
+    │   ├── WindowWatcher.swift   # fenêtres VS Code via l'Accessibilité, titre → dossiers
+    │   ├── GitWatcher.swift      # git en lecture seule + FSEvents, regroupe worktrees et sous-modules
+    │   ├── Hub.swift             # range tout par écran → fenêtre → dépôt
+    │   ├── RadarStrip.swift      # le bandeau néon, une fenêtre par écran
+    │   ├── RadarAlerts.swift     # la pile d'alertes sous le bandeau
+    │   ├── ClaudeHooks.swift     # hooks Claude Code : installation, script relais, socket
+    │   ├── SessionAlerts.swift   # événement de hook → alerte « Claude a fini »
+    │   ├── AgentRunner.swift     # un agent : claude en stream-json, journal, autorisations, interdits
+    │   ├── AgentManager.swift    # tous les agents + sessions externes (claude agents --json)
+    │   ├── AgentViews.swift      # vue d'avancée d'un agent, lumières
+    │   ├── AgentPanels.swift     # le panneau de droite : onglets, nouvelle discussion
+    │   └── HubSelfTest.swift     # --hub-selftest
     └── Resources/
         ├── Sprites/
         │   ├── *.png             # une image fixe par pose (ce que l'app charge aujourd'hui)

@@ -17,7 +17,8 @@ enum Theme {
 
 /// De quel côté de la bulle part la petite pointe, et à quelle position le long de ce bord.
 struct BubbleTail: Equatable {
-    enum Edge { case bottom, left, right }
+    /// `.top` : la pointe vise le haut de l'écran (la bulle pend sous le radar, Capri cachée).
+    enum Edge { case bottom, left, right, top }
     var edge: Edge = .bottom
     /// Position de la pointe le long du bord, en points depuis la gauche (bas) ou depuis le haut (côtés).
     /// Une valeur négative = au milieu du bord.
@@ -38,6 +39,7 @@ struct BubbleShape: Shape {
         case .bottom: body.size.height -= t
         case .left: body.origin.x += t; body.size.width -= t
         case .right: body.size.width -= t
+        case .top: body.origin.y += t; body.size.height -= t
         }
         func clampX(_ x: CGFloat) -> CGFloat { x < 0 ? body.midX : min(max(x, body.minX + r + half), body.maxX - r - half) }
         func clampY(_ y: CGFloat) -> CGFloat { y < 0 ? body.midY : min(max(y, body.minY + r + half), body.maxY - r - half) }
@@ -45,6 +47,12 @@ struct BubbleShape: Shape {
         // On fait le tour dans le sens des aiguilles d'une montre, en ajoutant la pointe au bon endroit.
         var p = Path()
         p.move(to: CGPoint(x: body.minX + r, y: body.minY))
+        if tail.edge == .top {
+            let x = clampX(tail.position)
+            p.addLine(to: CGPoint(x: x - half, y: body.minY))
+            p.addLine(to: CGPoint(x: x, y: rect.minY))
+            p.addLine(to: CGPoint(x: x + half, y: body.minY))
+        }
         p.addLine(to: CGPoint(x: body.maxX - r, y: body.minY))
         p.addArc(tangent1End: CGPoint(x: body.maxX, y: body.minY), tangent2End: CGPoint(x: body.maxX, y: body.minY + r), radius: r)
         if tail.edge == .right {
@@ -91,7 +99,7 @@ struct NeonBubbleBackground: View {
 /// Marges intérieures, plus grandes du côté de la pointe.
 extension BubbleTail {
     var insets: EdgeInsets {
-        EdgeInsets(top: 0, leading: edge == .left ? Self.length : 0,
+        EdgeInsets(top: edge == .top ? Self.length : 0, leading: edge == .left ? Self.length : 0,
                    bottom: edge == .bottom ? Self.length : 0, trailing: edge == .right ? Self.length : 0)
     }
 }
@@ -328,9 +336,9 @@ struct ButtonRow: View {
                 ForEach(buttons) { button in
                     Button(action: button.action) {
                         Text(button.title)
-                            .font(Theme.mono(10.5, .semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
+                            .font(Theme.mono(11.5, .semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 28)
                             .foregroundStyle(button.isPrimary ? Theme.background : Theme.magenta)
                             .background(Capsule().fill(button.isPrimary ? Theme.magenta : Color.clear))
                             .overlay(Capsule().stroke(Theme.magenta, lineWidth: 1))
@@ -348,12 +356,14 @@ struct NotificationBubbleView: View {
     let time: String
     let buttons: [ChatButton]
     @ObservedObject var layout: BubbleLayout
+    /// L'étiquette en haut : « rappel » pour l'agenda, « réponse » quand Capri a fini de répondre.
+    var label = "rappel"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Circle().fill(Theme.magenta).frame(width: 6, height: 6).shadow(color: Theme.magenta, radius: 3)
-                Text("CAPRI://rappel").font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
+                Text("CAPRI://\(label)").font(Theme.mono(11, .bold)).foregroundStyle(Theme.magenta)
                 Spacer()
                 Text(time).font(Theme.mono(10)).foregroundStyle(Theme.dim)
             }

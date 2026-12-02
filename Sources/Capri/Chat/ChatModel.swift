@@ -64,6 +64,8 @@ final class ChatModel: ObservableObject, ToolObserver {
     var onThinking: () -> Void = {}
     var onMood: (Mood) -> Void = { _ in }
     var onReplyEnded: () -> Void = {}
+    /// Une question attend ta réponse (carte d'autorisation) : en mode radar, la bulle s'ouvre.
+    var onNeedsAnswer: () -> Void = {}
 
     /// La réponse en cours (on peut l'attendre, par exemple dans le mode --selftest).
     private(set) var task: Task<Void, Never>?
@@ -237,6 +239,7 @@ final class ChatModel: ObservableObject, ToolObserver {
             return answer
         }
         onMood(.curieuse)   // elle attend ta réponse, l'air interrogateur
+        onNeedsAnswer()
         return await withCheckedContinuation { continuation in
             let message = Message(role: .notice, text: question)
             pendingChoices[message.id] = continuation

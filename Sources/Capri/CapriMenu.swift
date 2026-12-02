@@ -60,7 +60,7 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         let ollamaTitle: String
         if !ollamaInstalled { ollamaTitle = "Ollama (non installé)" }
         else if !hasModels { ollamaTitle = "Ollama (aucun modèle)" }
-        else if models!.contains(current) { ollamaTitle = "Ollama (\(current))" }
+        else if models?.contains(current) == true { ollamaTitle = "Ollama (\(current))" }
         else { ollamaTitle = "Ollama" }
         let ollama = item(ollamaTitle, #selector(chooseBrain(_:)))
         ollama.representedObject = "ollama"
@@ -101,6 +101,38 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         let permissions = NSMenuItem(title: "Autorisations…", action: nil, keyEquivalent: "")
         permissions.submenu = permissionsMenu()
         menu.addItem(permissions)
+        menu.addItem(.separator())
+
+        // Le radar : bandeau en haut des écrans avec les fenêtres VS Code, dépôts et branches.
+        let radar = item("Radar", #selector(toggleRadar))
+        radar.state = controller.settings.radar ? .on : .off
+        radar.toolTip = "Bandeau en haut de chaque écran : fenêtres VS Code, dépôts, branches et worktrees"
+        menu.addItem(radar)
+        if controller.settings.radar {
+            let screenItem = NSMenuItem(title: "Écran du bandeau", action: nil, keyEquivalent: "")
+            let screenMenu = NSMenu()
+            let auto = item("Celui où je travaille", #selector(chooseRadarScreen(_:)))
+            auto.representedObject = ""
+            auto.state = controller.settings.radarScreen.isEmpty ? .on : .off
+            screenMenu.addItem(auto)
+            screenMenu.addItem(.separator())
+            for screen in NSScreen.screens {
+                let entry = item(screen.localizedName, #selector(chooseRadarScreen(_:)))
+                entry.representedObject = screen.localizedName
+                entry.state = controller.settings.radarScreen == screen.localizedName ? .on : .off
+                screenMenu.addItem(entry)
+            }
+            screenItem.submenu = screenMenu
+            menu.addItem(screenItem)
+        }
+        let persona = item("Personnalité de Capri dans les sessions", #selector(toggleAgentPersona))
+        persona.state = controller.settings.agentPersona ? .on : .off
+        persona.toolTip = "Les agents lancés depuis le radar parlent comme Capri (le code reste neutre)"
+        menu.addItem(persona)
+        let hooks = item("Suivre mes sessions Claude", #selector(toggleClaudeHooks))
+        hooks.state = controller.settings.claudeHooks ? .on : .off
+        hooks.toolTip = "Alerte quand une session Claude Code (VS Code, terminal…) a fini ou attend ta permission"
+        menu.addItem(hooks)
         menu.addItem(.separator())
 
         let calmTitle = controller.machine.isCalm ? "Reprendre" : "Rester tranquille"
@@ -242,7 +274,7 @@ final class CapriMenu: NSObject, NSMenuDelegate {
             let header = NSMenuItem(title: source, action: nil, keyEquivalent: "")
             header.isEnabled = false
             menu.addItem(header)
-            for calendar in bySource[source]!.sorted(by: { $0.title < $1.title }) {
+            for calendar in (bySource[source] ?? []).sorted(by: { $0.title < $1.title }) {
                 let entry = item("   " + calendar.title, #selector(chooseCalendar(_:)))
                 entry.representedObject = calendar.calendarIdentifier
                 entry.state = calendar.calendarIdentifier == current ? .on : .off
@@ -279,6 +311,12 @@ final class CapriMenu: NSObject, NSMenuDelegate {
     @objc private func newConversation() { controller.newConversation() }
     @objc private func editPersona() { controller.editPersona() }
     @objc private func toggleCalm() { controller.toggleCalm() }
+    @objc private func toggleRadar() { controller.toggleRadar() }
+    @objc private func toggleClaudeHooks() { controller.toggleClaudeHooks() }
+    @objc private func toggleAgentPersona() { controller.toggleAgentPersona() }
+    @objc private func chooseRadarScreen(_ sender: NSMenuItem) {
+        if let name = sender.representedObject as? String { controller.setRadarScreen(name) }
+    }
 
     /// « Modèle Claude » et « Effort » : la liste vient de ton programme `claude`, rien n'est écrit en dur.
     private func addClaudeItems(to menu: NSMenu) {
