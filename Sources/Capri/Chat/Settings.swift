@@ -64,6 +64,13 @@ struct CapriSettings: Codable {
     var briefingMinutes: Int = 510
     /// Inclure les mails importants (lus en lecture seule via tes connecteurs Claude).
     var briefingMail: Bool = true
+    /// L'avatar réagit au HUB (agent fini, erreur, question), seulement quand il est visible.
+    var hubReactions: Bool = true
+    /// Le rythme de la journée : elle dort la nuit et reste discrète pendant tes réunions.
+    var dayRhythm: Bool = true
+    /// La nuit, en minutes depuis minuit (23 h → 7 h par défaut).
+    var nightStart: Int = 23 * 60
+    var nightEnd: Int = 7 * 60
     /// Le raccourci « texte sélectionné → Explique / Traduis / Corrige » ("" = aucun), voir SelectionAssist.swift.
     var selectionShortcut: String = "ctrl-opt-e"
     /// Le panneau des discussions agrandi (presque tout l'écran) plutôt qu'au quart droit.
@@ -105,6 +112,10 @@ struct CapriSettings: Codable {
         briefingEnabled = try c.decodeIfPresent(Bool.self, forKey: .briefingEnabled) ?? d.briefingEnabled
         briefingMinutes = try c.decodeIfPresent(Int.self, forKey: .briefingMinutes) ?? d.briefingMinutes
         briefingMail = try c.decodeIfPresent(Bool.self, forKey: .briefingMail) ?? d.briefingMail
+        hubReactions = try c.decodeIfPresent(Bool.self, forKey: .hubReactions) ?? d.hubReactions
+        dayRhythm = try c.decodeIfPresent(Bool.self, forKey: .dayRhythm) ?? d.dayRhythm
+        nightStart = try c.decodeIfPresent(Int.self, forKey: .nightStart) ?? d.nightStart
+        nightEnd = try c.decodeIfPresent(Int.self, forKey: .nightEnd) ?? d.nightEnd
         selectionShortcut = try c.decodeIfPresent(String.self, forKey: .selectionShortcut) ?? d.selectionShortcut
     }
 

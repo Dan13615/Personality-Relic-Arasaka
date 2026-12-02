@@ -547,6 +547,22 @@ private struct CapriSettingsPage: View {
             .pickerStyle(.segmented).frame(maxWidth: 420)
             Toggle("Rester tranquille (elle ne se balade plus)", isOn: Binding(get: { controller.machine.isCalm }, set: { _ in model.act { $0.toggleCalm() } }))
 
+            Toggle("Elle réagit au HUB (agent fini, erreur, question) quand elle est visible",
+                   isOn: Binding(get: { settings.hubReactions }, set: { on in model.act { $0.setAvatarRhythm(reactions: on) } }))
+            Toggle("Rythme de la journée : elle dort la nuit et reste discrète pendant tes réunions",
+                   isOn: Binding(get: { settings.dayRhythm }, set: { on in model.act { $0.setAvatarRhythm(rhythm: on) } }))
+            if settings.dayRhythm {
+                HStack(spacing: 16) {
+                    Stepper("Nuit dès \(Briefing.label(minutes: settings.nightStart))",
+                            value: Binding(get: { settings.nightStart }, set: { v in model.act { $0.setAvatarRhythm(nightStart: (v + 1440) % 1440) } }),
+                            step: 30)
+                    Stepper("jusqu'à \(Briefing.label(minutes: settings.nightEnd))",
+                            value: Binding(get: { settings.nightEnd }, set: { v in model.act { $0.setAvatarRhythm(nightEnd: (v + 1440) % 1440) } }),
+                            step: 30)
+                }
+                .frame(maxWidth: 460)
+            }
+
             SectionTitle("Tour de contrôle (radar)")
             Toggle("Radar : bandeau en haut de l'écran (fenêtres VS Code, dépôts, branches)",
                    isOn: Binding(get: { settings.radar }, set: { _ in model.act { $0.toggleRadar() } }))

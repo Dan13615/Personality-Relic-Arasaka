@@ -357,6 +357,20 @@ enum DevSelfTest {
         check("briefing : agenda, sessions et mails en lecture seule", briefingText.contains("10:00 : Point équipe")
               && briefingText.contains("Radar (Capri)") && briefingText.contains("LECTURE SEULE")
               && !Briefing.prompt(events: [], sessions: [], includeMail: false).contains("Gmail"))
+        // Avatar : poses existantes, réactions seulement quand on la voit, nuit et réunions.
+        check("avatar : fini → love, erreur → confused, question → curieuse", AvatarReaction.agentFinished.pose == .love
+              && AvatarReaction.agentFailed.pose == .confused && AvatarReaction.needsAnswer.pose == .sitCurious
+              && AvatarReaction.agentFinished.line(title: "Radar").contains("« Radar »"))
+        check("avatar : pas de réaction en mode HUB, endormie, bulle ouverte ou en réunion",
+              AvatarReaction.shouldShow(avatarVisible: true, sleeping: false, chatOpen: false, discreet: false)
+              && !AvatarReaction.shouldShow(avatarVisible: false, sleeping: false, chatOpen: false, discreet: false)
+              && !AvatarReaction.shouldShow(avatarVisible: true, sleeping: true, chatOpen: false, discreet: false)
+              && !AvatarReaction.shouldShow(avatarVisible: true, sleeping: false, chatOpen: true, discreet: false)
+              && !AvatarReaction.shouldShow(avatarVisible: true, sleeping: false, chatOpen: false, discreet: true))
+        check("rythme : nuit 23 h → 7 h (à cheval sur minuit)", DayPhase.at(minutes: 23 * 60 + 30, nightStart: 1380, nightEnd: 420, inMeeting: false) == .night
+              && DayPhase.at(minutes: 3 * 60, nightStart: 1380, nightEnd: 420, inMeeting: false) == .night
+              && DayPhase.at(minutes: 12 * 60, nightStart: 1380, nightEnd: 420, inMeeting: false) == .day)
+        check("rythme : réunion → discrète", DayPhase.at(minutes: 10 * 60, nightStart: 1380, nightEnd: 420, inMeeting: true) == .meeting)
         check("sélection : raccourcis distincts de ceux de Capri", !SelectionShortcut.allCases.contains { [kVK_ANSI_C, kVK_ANSI_V].contains($0.keyCode ?? -1) })
         print("\n\(passed) réussis, \(failed) échoués")
         exit(failed == 0 ? 0 : 1)

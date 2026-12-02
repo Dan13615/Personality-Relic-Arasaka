@@ -388,6 +388,15 @@ Pour couper ces pouvoirs : `"devPowers" : false` dans settings.json.
   ton Mac), ou « Lancer maintenant » : agenda du jour, sessions en cours et, si coché, tes mails
   importants lus via tes connecteurs en lecture seule.
 
+### L'avatar suit le HUB et ta journée
+
+- **Réactions.** Quand l'avatar est visible (pas en mode HUB, pas endormi, bulle fermée, pas en
+  réunion), il réagit aux agents de Capri et aux sessions suivies par les hooks : cœurs pour un
+  agent qui a fini, air perplexe pour une erreur, air curieux quand une question attend.
+- **Rythme de la journée.** La nuit (23 h → 7 h par défaut) elle s'endort, et se réveille le matin
+  si c'est le rythme qui l'avait endormie. Pendant un rendez-vous de ton agenda, elle reste
+  tranquille et ne commente rien. Réglages → Capri pour tout régler ou couper.
+
 ### Les autorisations macOS
 
 Capri ne demande une autorisation qu'au moment où une fonction en a besoin : l'agenda quand elle

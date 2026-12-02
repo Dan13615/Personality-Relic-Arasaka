@@ -85,6 +85,7 @@ extension PetController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.checkBriefing()   // le briefing du matin, s'il est dû (Chat/Briefing.swift)
+                self.checkDayRhythm()  // nuit, réunions (AvatarMood.swift)
                 if self.view.isPaused && !self.sleepRenderingPaused && !self.radarMode {
                     // Affichage en pause alors qu'elle ne dort pas (fenêtre cachée ou hors de tout écran) :
                     // la boucle d'animation ne tourne plus, donc on fait avancer les choses ici.

@@ -47,6 +47,11 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     var hotKey: HotKey?
     /// Le raccourci « maintenir pour parler » (voir PetController+Chat.swift).
     var talkHotKey: HotKey?
+    /// Le moment de la journée (voir AvatarMood.swift) et ce qu'on a changé pour lui.
+    var dayPhase: DayPhase = .day
+    var calmBeforeMeeting: Bool?
+    var putToSleepForNight = false
+    var lastRhythmCheck = Date.distantPast
     /// Le raccourci « texte sélectionné » (voir Chat/SelectionAssist.swift).
     var selectionHotKey: HotKey?
 
@@ -184,6 +189,62 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         settings.voiceEnabled = on
         settings.save()
         chat.model.voiceOn = on
+    }
+
+    // MARK: - L'avatar réagit au HUB et suit la journée (AvatarMood.swift)
+
+    /// Une réaction (agent fini, erreur, question) — seulement si on la voit, et pas en réunion.
+    func react(_ reaction: AvatarReaction, title: String) {
+        guard settings.hubReactions,
+              AvatarReaction.shouldShow(avatarVisible: !radarMode && panel.isVisible, sleeping: machine.state == .sleeping,
+                                        chatOpen: chat.isOpen, discreet: dayPhase == .meeting) else { return }
+        machine.emote(reaction.pose)
+        machine.replyEnded()   // elle garde la pose quelques secondes, puis reprend sa vie
+        if reaction == .agentFinished { scene.bounceWithHearts() }
+        speech.say(reaction.line(title: title), above: spriteRect, on: screen, duration: 4)
+    }
+
+    /// Toutes les 30 s : nuit → elle s'endort ; matin → elle se réveille (si c'est nous qui l'avions
+    /// endormie) ; réunion en cours → elle reste tranquille, puis reprend comme avant.
+    func checkDayRhythm(now: Date = Date()) {
+        guard now.timeIntervalSince(lastRhythmCheck) >= 30 else { return }
+        lastRhythmCheck = now
+        let minutes = Calendar.current.component(.hour, from: now) * 60 + Calendar.current.component(.minute, from: now)
+        let inMeeting = calendar.hasAccess && calendar.events(from: now.addingTimeInterval(-1), to: now.addingTimeInterval(1))
+            .contains { !$0.isAllDay && $0.startDate <= now && $0.endDate > now }
+        let phase = settings.dayRhythm
+            ? DayPhase.at(minutes: minutes, nightStart: settings.nightStart, nightEnd: settings.nightEnd, inMeeting: inMeeting) : .day
+        guard phase != dayPhase else { return }
+        let previous = dayPhase
+        dayPhase = phase
+        log.notice("Rythme : \(String(describing: previous), privacy: .public) → \(String(describing: phase), privacy: .public)")
+        if previous == .meeting, let calm = calmBeforeMeeting {
+            machine.setCalm(calm)
+            calmBeforeMeeting = nil
+        }
+        if previous == .night, putToSleepForNight {
+            putToSleepForNight = false
+            if machine.state == .sleeping { machine.wakeUp() }
+        }
+        switch phase {
+        case .night:
+            if machine.state != .sleeping { machine.sleepNow(); putToSleepForNight = true }
+        case .meeting:
+            calmBeforeMeeting = machine.isCalm
+            machine.setCalm(true)
+        case .day:
+            break
+        }
+    }
+
+    func setAvatarRhythm(reactions: Bool? = nil, rhythm: Bool? = nil, nightStart: Int? = nil, nightEnd: Int? = nil) {
+        if let reactions { settings.hubReactions = reactions }
+        if let rhythm { settings.dayRhythm = rhythm }
+        if let nightStart { settings.nightStart = nightStart }
+        if let nightEnd { settings.nightEnd = nightEnd }
+        settings.save()
+        lastRhythmCheck = .distantPast
+        checkDayRhythm()
     }
 
     func toggleCalm() {

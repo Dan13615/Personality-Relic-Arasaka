@@ -182,6 +182,13 @@ extension PetController {
                     if self.agentManager.owns(sessionID: session) { return }
                     self.agentManager.hookEvent(name: event["hook_event_name"] as? String ?? "", sessionID: session)
                     self.sessionAlerts.handle(event, ppid: ppid)
+                    // L'avatar réagit aussi aux sessions VS Code / terminal (s'il est visible).
+                    let name = self.agentManager.externals.first { $0.sessionID == session }?.name ?? "ta session"
+                    switch event["hook_event_name"] as? String {
+                    case "Stop": self.react(.agentFinished, title: name)
+                    case "Notification": self.react(.needsAnswer, title: name)
+                    default: break
+                    }
                 }
                 server.start()
                 hookServer = server

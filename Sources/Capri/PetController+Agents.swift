@@ -92,6 +92,7 @@ extension PetController {
 
     func agentTurnEnded(_ agent: AgentRunner) {
         alerts.dismiss(key: "agent-perm:" + agent.id.uuidString)
+        react(agent.light == .error ? .agentFailed : .agentFinished, title: agent.title)
         guard !agent.isViewed else { return }
         let last = agent.entries.last { $0.kind == .text }?.text ?? agent.lastSummary
         let failed = agent.light == .error
@@ -107,6 +108,7 @@ extension PetController {
 
     func agentNeedsPermission(_ agent: AgentRunner) {
         guard !agent.isViewed, let pending = agent.pendingPermission else { return }
+        react(.needsAnswer, title: agent.title)
         alerts.push(RadarAlert(key: "agent-perm:" + agent.id.uuidString, label: "agent",
                                title: (pending.kind == .question ? "Claude a une question · " : pending.kind == .plan ? "Claude propose un plan · " : "Claude attend ta permission · ") + agent.title,
                                text: pending.text + (pending.detail.isEmpty ? "" : "\n" + ClaudeSessionAlerts.excerpt(pending.detail, limit: 160)),
