@@ -105,6 +105,8 @@ final class RadarStripController {
     /// Clic sur une session externe : sa fenêtre VS Code devant.
     var onExternal: (ExternalSession) -> Void = { _ in }
     /// « Retirer du hub » une session de Capri.
+    /// « Ranger les worktrees » (voir WorktreeJanitor.swift).
+    var onCleanWorktrees: () -> Void = {}
     var onRemoveAgent: (AgentRunner) -> Void = { _ in }
 
     init(hub: Hub, agents: AgentManager) {
@@ -253,6 +255,7 @@ final class RadarStripController {
                                       log.notice("Encart : clic sur la session \(session.name, privacy: .public)")
                                       self?.onExternal(session)
                                   },
+                                  onCleanWorktrees: { [weak self] in self?.onCleanWorktrees() },
                                   onRemoveAgent: { [weak self] agent in self?.onRemoveAgent(agent) },
                                   onSize: { [weak self] size in self?.contentSized(size) },
                                   onCapri: { [weak self] in self?.state.expanded.toggle(); self?.onCapri() },
@@ -408,6 +411,7 @@ struct RadarStripView: View {
     var onLaunch: (GitRepoInfo) -> Void = { _ in }
     var onOpenAgent: (AgentRunner) -> Void = { _ in }
     var onExternal: (ExternalSession) -> Void = { _ in }
+    var onCleanWorktrees: () -> Void = {}
     var onRemoveAgent: (AgentRunner) -> Void = { _ in }
     var onSize: (CGSize) -> Void
     var onCapri: () -> Void = {}
@@ -585,6 +589,11 @@ struct RadarStripView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .disabled(allRepos.isEmpty)
+            Button(action: onCleanWorktrees) {
+                Label("Ranger les worktrees d'agents…", systemImage: "trash.slash").font(Theme.mono(11)).foregroundStyle(Theme.dim)
+            }
+            .buttonStyle(.plain)
+            .help("Supprime les worktrees .claude/worktrees/ des agents terminés ou fusionnés (avec confirmation)")
         }
         .font(Theme.mono(11))
         .padding(.horizontal, 14).padding(.vertical, 10)

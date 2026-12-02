@@ -60,6 +60,9 @@ final class Hub: ObservableObject {
         }
     }
 
+    /// Les dépôts principaux vus par le radar (pour le ménage des worktrees).
+    var mainRepoPaths: [String] { git.groups.map(\.main.path) }
+
     func start() {
         guard !isRunning else { return }
         isRunning = true

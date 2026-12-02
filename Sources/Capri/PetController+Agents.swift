@@ -138,4 +138,19 @@ extension PetController {
                                    if self?.chat.isOpen == false { self?.toggleChat() }
                                }]), on: NSScreen.withMouse ?? screen)
     }
+
+    /// « Ranger les worktrees d'agents… » : ceux des dépôts du radar et des agents, sauf où un agent tourne.
+    func cleanWorktrees() {
+        var repos = hub.mainRepoPaths
+        for agent in agentManager.agents {
+            guard let repo = agent.repo else { continue }
+            repos.append(repo.kind == .main ? repo.path : (repo.parentPath ?? repo.path))
+        }
+        let busy = Set(agentManager.agents.filter(\.isRunning).map(\.workingDirectory))
+        WorktreeJanitor.run(repos: repos, busy: busy) { [weak self] summary in
+            guard let self else { return }
+            log.notice("\(summary, privacy: .public)")
+            self.alerts.push(RadarAlert(label: "HUB", title: summary, text: "", actions: [], autoClose: 8), on: self.radar.screen ?? self.screen)
+        }
+    }
 }

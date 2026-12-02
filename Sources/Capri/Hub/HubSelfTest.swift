@@ -143,6 +143,28 @@ enum HubSelfTest {
               && modified?.diff.contains("+ DEUX") == true && modified?.diff.contains("- deux") == true)
         check("changements : fichier nouveau", added?.isUntracked == true && added?.statusLabel == "nouveau")
         check("changements : dossier hors git → nil", AgentChangesModel.read(folder: FileManager.default.temporaryDirectory.path + "/capri-pas-de-git-\(UUID().uuidString)") == nil)
+        // Ménage des worktrees : un worktree d'agent propre et fusionné → sans risque ; un autre
+        // avec un fichier non commité → gardé par défaut ; un agent en cours → jamais proposé.
+        _ = AgentChangesModel.git(["branch", "-M", "main"], in: changeRepo)
+        _ = AgentChangesModel.git(["checkout", "-q", "--", "a.txt"], in: changeRepo)
+        try? FileManager.default.removeItem(atPath: changeRepo + "/b.txt")
+        for name in ["fini", "sale", "occupe"] {
+            _ = AgentChangesModel.git(["worktree", "add", "-q", "-b", "agent-" + name, changeRepo + "/.claude/worktrees/" + name], in: changeRepo)
+        }
+        try? "brouillon".write(toFile: changeRepo + "/.claude/worktrees/sale/c.txt", atomically: true, encoding: .utf8)
+        let realRepo = changeRepo
+        let listed = WorktreeJanitor.scan(repos: [realRepo], busy: [])
+        let busyPath = listed.first { $0.name == "occupe" }?.path ?? ""
+        let found = WorktreeJanitor.scan(repos: [realRepo], busy: [busyPath])
+        let done = found.first { $0.name == "fini" }, dirty = found.first { $0.name == "sale" }
+        check("ménage : worktree propre et fusionné → sans risque", done?.isSafe == true && done?.merged == true)
+        check("ménage : fichier non commité → gardé par défaut", dirty?.isSafe == false && dirty?.uncommitted == 1)
+        check("ménage : jamais un worktree où un agent tourne", !busyPath.isEmpty && !found.contains { $0.name == "occupe" })
+        if let done { check("ménage : suppression du dossier et de la branche fusionnée", WorktreeJanitor.remove(done, force: false) == nil
+                            && !FileManager.default.fileExists(atPath: done.path)
+                            && Git.run(["rev-parse", "--verify", "--quiet", "agent-fini"], in: changeRepo) == nil) }
+        if let dirty { check("ménage : sans « forcer », git refuse un worktree sale", WorktreeJanitor.remove(dirty, force: false) != nil
+                             && FileManager.default.fileExists(atPath: dirty.path)) }
         try? FileManager.default.removeItem(atPath: changeRepo)
         // Coût et durée : cumul du CLI → coût du tour, totaux par session et par jour.
         check("coût : cumul 0,30 puis 0,50 → tour à 0,20", abs((UsageLog.turnCost(reported: 0.5, previousCumulative: 0.3) ?? 0) - 0.2) < 0.0001

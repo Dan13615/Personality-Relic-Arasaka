@@ -63,6 +63,7 @@ extension PetController {
         radar.preferredScreenName = { [weak self] in self?.settings.radarScreen ?? "" }
         radar.onLaunch = { [weak self] repo in self?.openLauncher(for: repo) }
         radar.onOpenAgent = { [weak self] agent in self?.openProgress(agent) }
+        radar.onCleanWorktrees = { [weak self] in self?.cleanWorktrees() }
         radar.onRemoveAgent = { [weak self] agent in
             self?.sidePanel.remove(agent: agent)
             self?.agentManager.remove(agent)
