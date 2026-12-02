@@ -331,6 +331,14 @@ enum DevSelfTest {
         check("git -C chemin push → toujours demander", { if case .alwaysAsk = DevGate.classify("git -C ~/Project/x push origin main") { return true }; return false }())
         check("git -c x=y reset --hard → toujours demander", { if case .alwaysAsk = DevGate.classify("git -c a=b reset --hard") { return true }; return false }())
         check("projet d'un chemin", DevGate.project(of: FileGuard.resolve("~/Project/EIP/src/main.c")) == "EIP")
+        // Mémoire : « retiens que… » ajoute une ligne, sans doublon, et elle part dans le prompt système.
+        let memoryFile = FileManager.default.temporaryDirectory.appendingPathComponent("capri-memoire-\(UUID().uuidString).md")
+        check("mémoire : un fait ajouté", Memory.remember("Daniil préfère le thé", in: memoryFile))
+        check("mémoire : pas de doublon", !Memory.remember("- daniil préfère le thé", in: memoryFile))
+        check("mémoire : dans le prompt", Memory.promptBlock(from: memoryFile).contains("- Daniil préfère le thé")
+              && Memory.promptBlock(from: FileManager.default.temporaryDirectory.appendingPathComponent("absent.md")).isEmpty)
+        check("mémoire : hors du dépôt git", !Memory.fileURL.path.contains("/Project/"))
+        try? FileManager.default.removeItem(at: memoryFile)
         print("\n\(passed) réussis, \(failed) échoués")
         exit(failed == 0 ? 0 : 1)
     }

@@ -16,6 +16,7 @@ extension PetController {
                                            self?.settings.shortcutDecisions[name] = decision
                                            self?.settings.save()
                                        }))
+        registry.register(MemoryTools.all())   // « retiens que… » (Chat/Memory.swift)
         registry.register(FileTools.all(settings: { [unowned self] in self.settings }))
         registry.register(BrowserTools.all(browser: browser))
         registry.register(CalendarTools.all(calendar: calendar) { [weak self] in

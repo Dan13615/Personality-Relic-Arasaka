@@ -27,7 +27,7 @@ enum Persona {
     static func systemPrompt(now: Date = Date()) -> String {
         let persona = fileURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
             ?? "Tu es Capri, une IA enjouée et théâtrale. Commence chaque réponse par [humeur:calme]."
-        return persona + "\n\n## Contexte\n" + context(now: now)
+        return persona + Memory.promptBlock() + "\n\n## Contexte\n" + context(now: now)
     }
 
     /// « Nous sommes le dimanche 8 novembre 2026, il est 9 h 12. »

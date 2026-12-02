@@ -552,6 +552,9 @@ private struct CapriSettingsPage: View {
             Toggle("Suivre mes sessions Claude (alertes de VS Code, terminal…)",
                    isOn: Binding(get: { settings.claudeHooks }, set: { _ in model.act { $0.toggleClaudeHooks() } }))
 
+            SectionTitle("Mémoire")
+            MemoryEditor()
+
             SectionTitle("Outils")
             Button("Ouvrir le navigateur de Capri") { controller.browser.show() }
 
@@ -641,5 +644,28 @@ enum SettingsRender {
             print("✓ \(path)")
         }
         exit(0)
+    }
+}
+
+/// La mémoire de Capri (memoire.md), modifiable ici. « Enregistrer » écrit le fichier.
+private struct MemoryEditor: View {
+    @State private var text = Memory.load()
+    @State private var saved = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Ce qu'elle sait de toi. Dis-lui « retiens que… » pour ajouter un fait ; ce fichier reste sur ton Mac (hors du dépôt).")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: $text)
+                .font(.system(size: 12, design: .monospaced))
+                .frame(minHeight: 110, maxHeight: 180)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                .onChange(of: text) { _, _ in saved = false }
+            HStack {
+                Button("Enregistrer") { Memory.save(text); saved = true }.disabled(saved)
+                Button("Relire") { text = Memory.load(); saved = true }
+                Button("Ouvrir memoire.md") { Memory.save(text); NSWorkspace.shared.open(Memory.fileURL) }
+            }
+        }
     }
 }
