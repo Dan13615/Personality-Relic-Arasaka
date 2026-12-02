@@ -682,8 +682,12 @@ struct SessionRowView: View {
             }
             .buttonStyle(.plain)
             .help(session.folder)
-            if let onRemove, hovering {
+            // Le bouton est TOUJOURS là (place réservée), juste invisible hors survol : sinon la ligne,
+            // le bandeau et sa fenêtre changeaient de taille à chaque passage de la souris.
+            if let onRemove {
                 IconButton("xmark.circle", help: "Retirer du hub (la session reste reprenable dans VS Code)", action: onRemove)
+                    .opacity(hovering ? 1 : 0)
+                    .allowsHitTesting(hovering)
             }
         }
         .onHover { hovering = $0 }
