@@ -2,29 +2,8 @@ import AppKit
 import Combine
 
 // (La recherche du programme `claude` est dans Chat/ClaudeCLI.swift, partagée avec la bulle.)
-
-// MARK: - Options d'un agent
-
-/// Ce qu'on choisit dans le lanceur (les derniers choix sont gardés dans les réglages).
-struct AgentOptions: Codable, Equatable {
-    /// Alias de modèle pour --model ("" = celui par défaut de claude).
-    var model = ""
-    /// --effort ("" = par défaut).
-    var effort = ""
-    /// "default" (Normal : demande avant modifs et commandes), "acceptEdits", "plan", "auto".
-    var mode = ""
-    /// Vrai : l'agent travaille dans un nouveau worktree (.claude/worktrees/) au lieu du dossier cliqué.
-    var newWorktree = false
-
-    /// Les modes que le CLI accepte (`claude --help`), nommés comme dans l'extension.
-    /// "" = celui de tes sessions VS Code (voir `AgentModes.resolveDefault`).
-    static let modes: [(value: String, label: String)] = [
-        ("", "Comme dans VS Code"), ("default", "Demander avant les modifs"), ("acceptEdits", "Modifs auto"),
-        ("plan", "Plan"), ("auto", "Auto"), ("bypassPermissions", "Tout autoriser (risqué)"),
-    ]
-
-    static func label(of mode: String) -> String { modes.first { $0.value == mode }?.label ?? mode }
-}
+// Ce fichier : l'ÉTAT d'un agent (ce que montre l'interface) et le pilotage du programme.
+// Les options et la ligne de commande : AgentOptions.swift. Le décodage du flux : AgentStream.swift.
 
 // MARK: - Le journal d'un agent (ce qu'affiche la vue d'avancée)
 
@@ -156,7 +135,8 @@ final class AgentRunner: ObservableObject, Identifiable {
 
     private var process: Process?
     private var input: FileHandle?
-    private var buffer = Data()
+    /// Le découpeur de la sortie en lignes JSON (voir AgentStream.swift).
+    private var lines = StreamJSONLines()
     private var stopRequested = false
     /// Les demandes d'autorisation en attente : carte → (identifiant de la demande du CLI, outil, suggestions).
     private var pendingRequests: [String: (requestID: String, input: [String: Any], suggestions: [[String: Any]])] = [:]
@@ -175,87 +155,6 @@ final class AgentRunner: ObservableObject, Identifiable {
         self.title = title
         self.workingDirectory = folder
         self.mode = options.mode
-    }
-
-    // MARK: Titre
-
-    /// Un titre court tiré des premiers mots du prompt (le CLI n'en génère pas en mode -p).
-    static func title(from prompt: String, maxWords: Int = 6) -> String {
-        let words = prompt.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).prefix(maxWords)
-        var title = words.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?…"))
-        if title.count > 48 { title = String(title.prefix(47)) + "…" }
-        if prompt.split(whereSeparator: { $0.isWhitespace }).count > maxWords { title += "…" }
-        return title.isEmpty ? "Agent" : title.prefix(1).uppercased() + title.dropFirst()
-    }
-
-    // MARK: Arguments
-
-    /// Les arguments de `claude`. Différences avec le cerveau de Capri : ici on garde TES réglages,
-    /// les CLAUDE.md du projet et le prompt système normal de Claude Code (c'est un agent de code).
-    static func arguments(options: AgentOptions, title: String, context: String, mcpConfig: String? = nil,
-                          worktreeName: String?, resume: String?, fork: Bool = false) -> [String] {
-        var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                    "--include-partial-messages", "--name", title, "--append-system-prompt", context,
-                    // Pas de « Co-Authored-By: Claude » dans ses commits (ancien et nouveau nom du réglage).
-                    "--settings", #"{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}"#]
-        if !options.model.isEmpty { args += ["--model", options.model] }
-        if !options.effort.isEmpty { args += ["--effort", options.effort] }
-        if !options.mode.isEmpty { args += ["--permission-mode", options.mode] }
-        // Les demandes d'autorisation arrivent sur la sortie du CLI (« can_use_tool », avec ses
-        // suggestions de règles) et la réponse repart par son entrée : exactement le canal de
-        // l'extension VS Code. Capri n'ajoute aucune règle à elle.
-        args += ["--permission-prompt-tool", "stdio"]
-        if let mcpConfig { args += ["--mcp-config", mcpConfig] }
-        if let worktreeName { args += ["--worktree", worktreeName] }
-        if let resume { args += ["--resume", resume] }
-        // « Continuer ici » une session de VS Code : on part d'une COPIE (fork), pour ne jamais écrire
-        // dans la session que VS Code a encore ouverte.
-        if fork { args += ["--fork-session"] }
-        return args
-    }
-
-    /// Le contexte ajouté au prompt système : où il travaille.
-    /// Sa personnalité (Persona/capri.md, relue à chaque lancement, comme pour sa bulle) et
-    /// comment l'adapter à une session de code. Ajoutée AVANT le contexte du dépôt.
-    nonisolated static func personaBlock() -> String? {
-        guard let persona = Persona.fileURL.flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) else { return nil }
-        return """
-        \(persona)
-
-        ## Dans cette session de code
-        Tu parles à Daniil avec la voix et le caractère de Capri, mais tu travailles comme un agent
-        Claude Code complet : même rigueur, mêmes outils, mêmes comptes rendus. Tes réponses ont la
-        longueur que la tâche demande, et le Markdown est bienvenu. Pas de balise [humeur:…] ici :
-        il n'y a pas d'avatar. Tout ce que tu écris DANS le dépôt (code, commentaires, messages de
-        commit, textes de PR, documentation) reste neutre et suit les conventions du projet. Pour
-        tout ce qui est sérieux (erreur, risque de perte de données, sécurité), tu laisses tomber le
-        personnage et tu es claire et directe.
-        """
-    }
-
-    static func context(folder: String, repo: GitRepoInfo?, changedFiles: [String], persona: Bool = false) -> String {
-        var lines: [String] = []
-        if persona, let block = personaBlock() { lines += [block, ""] }
-        lines.append("Contexte fourni par Capri (le compagnon de bureau de Daniil), qui t'a lancé depuis son radar :")
-        if let repo {
-            lines.append("- Dépôt : \(repo.name), branche \(repo.branchLabel), dossier \(repo.path)")
-            switch repo.kind {
-            case .worktree: lines.append("- C'est un worktree lié du dépôt principal \(repo.parentPath ?? "?").")
-            case .submodule: lines.append("- C'est un sous-module du dépôt \(repo.parentPath ?? "?").")
-            case .main: break
-            }
-            if let sync = repo.syncLabel { lines.append("- Par rapport à la branche suivie : \(sync)") }
-        } else {
-            lines.append("- Dossier : \(folder) (pas de dépôt git)")
-        }
-        if changedFiles.isEmpty {
-            lines.append("- Aucun fichier modifié au lancement.")
-        } else {
-            lines.append("- Fichiers modifiés au lancement (\(changedFiles.count)) : " + changedFiles.prefix(20).joined(separator: ", ")
-                         + (changedFiles.count > 20 ? "…" : ""))
-        }
-        lines.append("Réponds en français. Reste dans ce dossier.")
-        return lines.joined(separator: "\n")
     }
 
     // MARK: Lancement et relance
@@ -292,15 +191,6 @@ final class AgentRunner: ObservableObject, Identifiable {
                    directory: workingDirectory)
         }
         write(prompt)
-    }
-
-    /// « agent-mon-titre-1a2b » : un nom de worktree lisible et unique.
-    static func worktreeName(for title: String) -> String {
-        let allowed = CharacterSet.alphanumerics
-        let slug = title.folding(options: .diacriticInsensitive, locale: nil).lowercased()
-            .unicodeScalars.map { allowed.contains($0) ? String($0) : "-" }.joined()
-            .split(separator: "-").prefix(4).joined(separator: "-")
-        return "capri-" + (slug.isEmpty ? "agent" : slug) + "-" + String(UUID().uuidString.prefix(4)).lowercased()
     }
 
     private func launch(executable: URL, arguments: [String], directory: String? = nil) {
@@ -403,102 +293,59 @@ final class AgentRunner: ObservableObject, Identifiable {
         self.tasks = tasks
     }
 
-    /// Une ligne du transcript JSONL d'une session (format interne de Claude Code : on ne lit que
-    /// ce qu'on sait afficher, le reste est ignoré).
+    /// Une ligne du transcript JSONL d'une session : décodée par AgentStreamDecoder, puis appliquée.
     func applyTranscript(_ line: [String: Any]) {
-        let parent: String? = (line["isSidechain"] as? Bool ?? false) ? "sous-agent" : nil
-        switch line["type"] as? String {
-        case "ai-title":
-            if let newTitle = line["aiTitle"] as? String, !newTitle.isEmpty { title = newTitle }
-        case "user":
-            if line["isMeta"] as? Bool == true { return }
-            let content = (line["message"] as? [String: Any])?["content"]
-            var texts: [String] = []
-            if let text = content as? String { texts = [text] }
-            for block in content as? [[String: Any]] ?? [] {
-                switch block["type"] as? String {
-                case "text": texts.append(block["text"] as? String ?? "")
-                case "tool_result":
-                    finishTool(id: block["tool_use_id"] as? String ?? "", output: Self.text(of: block["content"]),
-                               isError: block["is_error"] as? Bool ?? false)
-                default: break
-                }
-            }
-            // Les blocs « techniques » (<ide_opened_file>, <system-reminder>…) ne sont pas ton prompt.
-            let prompt = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty && !$0.hasPrefix("<") }.joined(separator: "\n\n")
-            if !prompt.isEmpty, parent == nil { append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: prompt)) }
-        case "assistant":
-            var event = line
-            event["parent_tool_use_id"] = parent
-            event.removeValue(forKey: "session_id")
-            apply(event)
-        default:
-            break
-        }
+        for event in AgentStreamDecoder.decodeTranscript(line) { handle(event) }
     }
 
     // MARK: Lecture du flux
 
+    /// Des octets arrivent de la sortie de `claude` : on les découpe en lignes JSON (StreamJSONLines),
+    /// puis chaque ligne passe par `apply`.
     private func receive(_ data: Data) {
-        guard !data.isEmpty else { return }
-        buffer.append(data)
-        while let newline = buffer.firstIndex(of: 0x0A) {
-            let line = buffer[buffer.startIndex..<newline]
-            buffer = Data(buffer[(newline + 1)...])
-            if let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] { apply(event) }
-        }
+        for object in lines.feed(data) { apply(object) }
     }
 
-    /// Traduit un événement stream-json en lignes du journal. (Public pour les tests.)
-    func apply(_ event: [String: Any]) {
-        let type = event["type"] as? String ?? ""
-        let subtype = event["subtype"] as? String ?? ""
-        if let session = event["session_id"] as? String, sessionID == nil { sessionID = session }
-        switch (type, subtype) {
-        case ("system", "init"):
-            if let cwd = event["cwd"] as? String { workingDirectory = cwd }
-        case ("system", "session_title_changed"):
-            if let newTitle = event["title"] as? String, !newTitle.isEmpty { title = newTitle }
-        case ("system", "post_turn_summary"):
-            lastSummary = event["status_detail"] as? String ?? lastSummary
-        case ("control_request", _):
-            let request = event["request"] as? [String: Any] ?? [:]
-            if request["subtype"] as? String == "can_use_tool", let requestID = event["request_id"] as? String {
-                showPermission(requestID: requestID, request: request)
+    /// Une ligne stream-json : décodée (AgentStreamDecoder), puis appliquée à l'état affiché. (Public pour les tests.)
+    func apply(_ json: [String: Any]) {
+        let decoded = AgentStreamDecoder.decode(json)
+        if let session = decoded.sessionID, sessionID == nil { sessionID = session }
+        for event in decoded.events { handle(event) }
+    }
+
+    /// Le cœur : un événement → les changements visibles (journal, lumière, tâches, titre…).
+    private func handle(_ event: AgentStreamEvent) {
+        switch event {
+        case .started(let cwd):
+            workingDirectory = cwd
+        case .titleChanged(let newTitle):
+            title = newTitle
+        case .turnSummary(let detail):
+            lastSummary = detail
+        case .permissionRequest(let requestID, let request):
+            showPermission(requestID: requestID, request: request)
+        case .textStarted(let parent):
+            append(AgentEntry(id: UUID().uuidString, kind: .text, text: "", state: .running, parent: parent))
+        case .textDelta(let piece, let parent):
+            if let index = entries.lastIndex(where: { $0.kind == .text && $0.parent == parent && $0.state == .running }) {
+                entries[index].text += piece
             }
-        case ("stream_event", _):
-            applyStream(event["event"] as? [String: Any] ?? [:], parent: event["parent_tool_use_id"] as? String)
-        case ("assistant", _):
-            let parent = event["parent_tool_use_id"] as? String
-            for block in (event["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? [] {
-                switch block["type"] as? String {
-                case "text":
-                    // Le texte est déjà arrivé morceau par morceau (stream_event) : on remplace par la version complète.
-                    let text = block["text"] as? String ?? ""
-                    if let index = entries.lastIndex(where: { $0.kind == .text && $0.parent == parent && $0.state == .running }) {
-                        entries[index].text = text
-                        entries[index].state = .done
-                    } else if !text.isEmpty {
-                        append(AgentEntry(id: UUID().uuidString, kind: .text, text: text, parent: parent))
-                    }
-                case "tool_use":
-                    addTool(id: block["id"] as? String ?? UUID().uuidString, name: block["name"] as? String ?? "?",
-                            input: block["input"] as? [String: Any] ?? [:], parent: parent)
-                default: break
-                }
+        case .text(let text, let parent):
+            // Le texte est déjà arrivé morceau par morceau (textDelta) : on remplace par la version complète.
+            if let index = entries.lastIndex(where: { $0.kind == .text && $0.parent == parent && $0.state == .running }) {
+                entries[index].text = text
+                entries[index].state = .done
+            } else if !text.isEmpty {
+                append(AgentEntry(id: UUID().uuidString, kind: .text, text: text, parent: parent))
             }
-        case ("user", _):
-            let content = (event["message"] as? [String: Any])?["content"]
-            for block in content as? [[String: Any]] ?? [] where block["type"] as? String == "tool_result" {
-                finishTool(id: block["tool_use_id"] as? String ?? "", output: Self.text(of: block["content"]),
-                           isError: block["is_error"] as? Bool ?? false)
-            }
-        case ("result", _):
-            let text = event["result"] as? String ?? ""
-            let seconds = (event["duration_ms"] as? Double ?? Date().timeIntervalSince(turnStartedAt) * 1000) / 1000
-            let cost = event["total_cost_usd"] as? Double
-            let isError = (event["is_error"] as? Bool ?? false) || subtype.hasPrefix("error")
+        case .toolUse(let id, let name, let input, let parent):
+            addTool(id: id, name: name, input: input, parent: parent)
+        case .toolResult(let id, let output, let isError):
+            finishTool(id: id, output: output, isError: isError)
+        case .userPrompt(let prompt):
+            append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: prompt))
+        case .turnEnded(let text, let durationMs, let cost, let isError):
+            let seconds = (durationMs ?? Date().timeIntervalSince(turnStartedAt) * 1000) / 1000
             var line = stopRequested ? "■ Interrompu" : isError ? "✗ Terminé avec une erreur" : "✓ Terminé"
             line += String(format: " en %.0f s", seconds)
             if let cost { line += String(format: " · %.2f $", cost) }
@@ -511,26 +358,6 @@ final class AgentRunner: ObservableObject, Identifiable {
                 light = isError ? .error : (isViewed ? .idle : .finished)
             }
             onTurnEnded(self)
-        default:
-            break
-        }
-    }
-
-    /// Les morceaux de texte pendant qu'il écrit (--include-partial-messages).
-    private func applyStream(_ event: [String: Any], parent: String?) {
-        switch event["type"] as? String {
-        case "content_block_start":
-            if (event["content_block"] as? [String: Any])?["type"] as? String == "text" {
-                append(AgentEntry(id: UUID().uuidString, kind: .text, text: "", state: .running, parent: parent))
-            }
-        case "content_block_delta":
-            let delta = event["delta"] as? [String: Any] ?? [:]
-            if delta["type"] as? String == "text_delta", let piece = delta["text"] as? String,
-               let index = entries.lastIndex(where: { $0.kind == .text && $0.parent == parent && $0.state == .running }) {
-                entries[index].text += piece
-            }
-        default:
-            break
         }
     }
 
@@ -602,11 +429,6 @@ final class AgentRunner: ObservableObject, Identifiable {
                 entries[index].detail += (entries[index].detail.isEmpty ? "" : "\n\n") + String(trimmed.prefix(4000))
             }
         }
-    }
-
-    static func text(of content: Any?) -> String {
-        if let text = content as? String { return text }
-        return (content as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
     }
 
     /// Une ligne compacte par outil : la cible (fichier, commande…) et le détail dépliable.
@@ -901,52 +723,5 @@ enum AgentGate {
         case "ExitPlanMode": return "Valider ce plan et passer à l'action ?"
         default: return "Utiliser \(tool) ?" + (target.isEmpty ? "" : " (\(target))")
         }
-    }
-}
-
-// MARK: - Le mode par défaut
-
-/// « Comme dans VS Code » : le mode de tes sessions de l'extension. Elle ne le range pas dans
-/// settings.json ; on le lit donc dans le transcript de ta session VS Code la plus récente
-/// (champ permissionMode), sinon permissions.defaultMode de ~/.claude/settings.json, sinon « default ».
-enum AgentModes {
-    static func resolveDefault() -> String {
-        let fm = FileManager.default
-        let projects = fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
-        let files = ((try? fm.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? [])
-            .flatMap { (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] }
-            .filter { $0.pathExtension == "jsonl" }
-            .sorted { modified($0) > modified($1) }
-        for file in files.prefix(15) {
-            if let mode = vscodeMode(in: file) { return mode }
-        }
-        if let data = try? Data(contentsOf: fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")),
-           let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let mode = (settings["permissions"] as? [String: Any])?["defaultMode"] as? String {
-            return mode
-        }
-        return "default"
-    }
-
-    private static func modified(_ url: URL) -> Date {
-        (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-    }
-
-    /// Le dernier permissionMode d'un transcript de l'extension VS Code (entrypoint claude-vscode).
-    static func vscodeMode(in file: URL) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
-        try? handle.seek(toOffset: size > 400_000 ? size - 400_000 : 0)
-        let text = String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self)
-        guard text.contains("\"entrypoint\":\"claude-vscode\"") else { return nil }
-        return lastMode(in: text)
-    }
-
-    static func lastMode(in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: #""permissionMode":"([a-zA-Z]+)""#) else { return nil }
-        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
-        guard let last = matches.last, let range = Range(last.range(at: 1), in: text) else { return nil }
-        return String(text[range])
     }
 }
