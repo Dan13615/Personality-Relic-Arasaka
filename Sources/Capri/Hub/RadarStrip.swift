@@ -109,9 +109,13 @@ final class RadarStripController {
     var onCleanWorktrees: () -> Void = {}
     var onRemoveAgent: (AgentRunner) -> Void = { _ in }
 
+    /// L'état des PR et de la CI de chaque branche (via `gh`, s'il est installé et connecté).
+    let ci = CIWatcher()
+
     init(hub: Hub, agents: AgentManager) {
         self.hub = hub
         self.agents = agents
+        ci.repos = { [weak hub] in hub?.allRepos ?? [] }
         state.isPrimary = true
     }
 
@@ -121,6 +125,8 @@ final class RadarStripController {
         guard !isRunning else { return }
         isRunning = true
         hub.start()
+        // Laisse le radar trouver les dépôts avant la première question à GitHub.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in if self?.isRunning == true { self?.ci.start() } }
         screenID = Self.chooseScreen(preferred: preferredScreenName(), frontmost: Self.frontmostWindowScreen(),
                                      screens: NSScreen.screens)?.displayID
         buildPanel()
@@ -147,6 +153,7 @@ final class RadarStripController {
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        ci.stop()
         subscriptions.removeAll()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
@@ -241,7 +248,7 @@ final class RadarStripController {
 
     private func buildPanel() {
         let panel = RadarPanel()
-        let view = RadarStripView(hub: hub, agents: agents, state: state,
+        let view = RadarStripView(hub: hub, agents: agents, state: state, ci: ci,
                                   onRaise: { [weak self] window in self?.hub.raise(window) },
                                   onLaunch: { [weak self] repo in
                                       log.notice("Encart : clic sur le dépôt \(repo.name, privacy: .public)")
@@ -407,6 +414,7 @@ struct RadarStripView: View {
     @ObservedObject var hub: Hub
     @ObservedObject var agents: AgentManager
     @ObservedObject var state: RadarStripState
+    @ObservedObject var ci: CIWatcher
     var onRaise: (RadarWindow) -> Void
     var onLaunch: (GitRepoInfo) -> Void = { _ in }
     var onOpenAgent: (AgentRunner) -> Void = { _ in }
@@ -650,6 +658,16 @@ struct RadarStripView: View {
         return external.kind
     }
 
+    /// « #42 ✓ » : la PR de la branche et l'état de sa CI ; clic = la page GitHub.
+    private func ciBadge(_ status: BranchCI) -> some View {
+        let color: Color = status.state == .success ? Theme.green : status.state == .failure ? AgentLightView.color(.error)
+            : status.state == .running ? AgentLightView.color(.working) : Theme.dim
+        let text = (status.prNumber.map { "#\($0) " } ?? "CI ") + status.symbol
+        return Text(text).foregroundStyle(color)
+            .onTapGesture { if let url = status.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) } }
+            .help(status.state == .failure ? "CI cassée — clic : ouvrir sur GitHub" : "PR / CI — clic : ouvrir sur GitHub")
+    }
+
     private func repoLine(_ repo: GitRepoInfo, prefix: String, window: RadarWindow) -> some View {
         let isOpen = window.openPaths.contains(repo.path)
         return HStack(spacing: 6) {
@@ -660,6 +678,7 @@ struct RadarStripView: View {
                     Text(repo.branchLabel).foregroundStyle(Theme.magenta)
                     Text(repo.changedLabel).foregroundStyle(repo.changed > 0 ? Theme.amber : Theme.dim)
                     if let sync = repo.syncLabel { Text(sync).foregroundStyle(Theme.green) }
+                    if let status = ci.status(for: repo) { ciBadge(status) }
                 }
                 .contentShape(Rectangle())
             }

@@ -64,6 +64,15 @@ extension PetController {
         radar.onLaunch = { [weak self] repo in self?.openLauncher(for: repo) }
         radar.onOpenAgent = { [weak self] agent in self?.openProgress(agent) }
         radar.onCleanWorktrees = { [weak self] in self?.cleanWorktrees() }
+        // CI cassée sur une branche : une alerte (avec « Ouvrir » la page GitHub).
+        radar.ci.onBroken = { [weak self] repo, branch, url in
+            guard let self else { return }
+            let open = url.flatMap(URL.init(string:)).map { link in
+                [RadarAlert.Action(title: "Ouvrir", isPrimary: true) { NSWorkspace.shared.open(link) }]
+            } ?? []
+            self.alerts.push(RadarAlert(label: "CI", title: "CI cassée · \(repo) · \(branch)", text: "", actions: open),
+                             on: self.radar.screen ?? self.screen)
+        }
         radar.onRemoveAgent = { [weak self] agent in
             self?.sidePanel.remove(agent: agent)
             self?.agentManager.remove(agent)

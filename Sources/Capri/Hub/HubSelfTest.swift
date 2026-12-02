@@ -178,6 +178,14 @@ enum HubSelfTest {
         check("coût : totaux par session et par jour, relus du fichier", reloaded.totals(session: "s1") == UsageTotals(turns: 2, seconds: 120, cost: 0.5)
               && reloaded.totals(day: Date()).turns == 2 && reloaded.totals(session: "s1").label == "2 tours · 2 min · ≈ 0.50 $ éq. API")
         try? FileManager.default.removeItem(at: usageFile)
+        // PR et CI : une seule vérification en échec = CI cassée ; en cours = en cours.
+        check("CI : une vérification en échec → cassée", CIWatcher.rollup([["conclusion": "SUCCESS", "status": "COMPLETED"],
+                                                                             ["conclusion": "FAILURE", "status": "COMPLETED"]]) == .failure)
+        check("CI : en cours / tout vert / rien", CIWatcher.rollup([["status": "IN_PROGRESS"]]) == .running
+              && CIWatcher.rollup([["state": "SUCCESS"], ["conclusion": "SKIPPED", "status": "COMPLETED"]]) == .success
+              && CIWatcher.rollup([]) == .none)
+        check("CI : lancements gh run list", CIWatcher.runState(status: "completed", conclusion: "failure") == .failure
+              && CIWatcher.runState(status: "in_progress", conclusion: nil) == .running)
         let named = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Premiers mots")
         named.apply(["type": "system", "subtype": "session_title_changed", "title": "Nom de Claude Code"])
         named.suggestTitle("Titre de haiku")
@@ -508,7 +516,7 @@ enum HubSelfTest {
         state.isPrimary = true
         hub.preview(screens: [RadarScreen(id: 1, windows: windows)], trusted: true)
         func save(_ name: String) {
-            let view = RadarStripView(hub: hub, agents: agents, state: state, onRaise: { _ in }, onSize: { _ in })
+            let view = RadarStripView(hub: hub, agents: agents, state: state, ci: CIWatcher(), onRaise: { _ in }, onSize: { _ in })
             let renderer = ImageRenderer(content: view.background(Color(white: 0.25)))
             renderer.scale = renderScale
             guard let image = renderer.cgImage,

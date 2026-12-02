@@ -62,6 +62,8 @@ final class Hub: ObservableObject {
 
     /// Les dépôts principaux vus par le radar (pour le ménage des worktrees).
     var mainRepoPaths: [String] { git.groups.map(\.main.path) }
+    /// Tous les dépôts vus (principaux, worktrees, sous-modules), pour l'état des PR et de la CI.
+    var allRepos: [GitRepoInfo] { git.groups.flatMap(\.all) }
 
     func start() {
         guard !isRunning else { return }
