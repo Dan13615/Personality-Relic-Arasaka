@@ -104,19 +104,45 @@ struct AgentProgressView: View {
     var wide = false
     @State private var reply = ""
     @State private var files: [URL] = []
+    /// « Discussion » ou « Changements » (ce que l'agent a modifié, voir AgentChanges.swift).
+    @State private var showChanges = false
     static let size = CGSize(width: 560, height: 640)
 
     var body: some View {
         VStack(spacing: 0) {
             header
+            if !agent.isExternal { viewSwitch }
             Rectangle().fill(Theme.magenta.opacity(0.35)).frame(height: 1)
-            if !agent.tasks.isEmpty { taskList.column(wide); Rectangle().fill(Theme.magenta.opacity(0.2)).frame(height: 1) }
-            if !agent.subagents.isEmpty { subagentTree.column(wide); Rectangle().fill(Theme.magenta.opacity(0.2)).frame(height: 1) }
-            journal
-            Rectangle().fill(Theme.magenta.opacity(0.35)).frame(height: 1)
-            bottomBar.column(wide)
+            if showChanges {
+                ChangesHost(agent: agent, busy: agent.light == .working || agent.light == .waiting, rendering: rendering).column(wide)
+            } else {
+                if !agent.tasks.isEmpty { taskList.column(wide); Rectangle().fill(Theme.magenta.opacity(0.2)).frame(height: 1) }
+                if !agent.subagents.isEmpty { subagentTree.column(wide); Rectangle().fill(Theme.magenta.opacity(0.2)).frame(height: 1) }
+                journal
+                Rectangle().fill(Theme.magenta.opacity(0.35)).frame(height: 1)
+                bottomBar.column(wide)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Deux vues pour un agent : sa discussion, ou les fichiers qu'il a changés.
+    private var viewSwitch: some View {
+        HStack(spacing: 4) {
+            ForEach([false, true], id: \.self) { changesTab in
+                Button { showChanges = changesTab } label: {
+                    Text(changesTab ? "Changements" : "Discussion")
+                        .font(Theme.mono(10.5, showChanges == changesTab ? .bold : .regular))
+                        .foregroundStyle(showChanges == changesTab ? Theme.magenta : Theme.dim)
+                        .padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(Capsule().fill(showChanges == changesTab ? Theme.magenta.opacity(0.15) : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 12).padding(.bottom, 6)
     }
 
     private var header: some View {

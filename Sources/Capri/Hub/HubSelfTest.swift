@@ -115,6 +115,22 @@ enum HubSelfTest {
         check("joints : binaire → chemin seulement", composed.contains(binary.path) && composed.contains("non inclus"))
         check("joints : le journal montre 📎 nom", PromptAttachments.display("Regarde ça", [small]) == "Regarde ça\n📎 petit.log")
         try? FileManager.default.removeItem(at: attachDir)
+        // Onglet « Changements » : un vrai dépôt jetable, un fichier modifié et un nouveau.
+        let changeRepo = FileManager.default.temporaryDirectory.appendingPathComponent("capri-changes-\(UUID().uuidString)").path
+        try? FileManager.default.createDirectory(atPath: changeRepo, withIntermediateDirectories: true)
+        _ = AgentChangesModel.git(["init", "-q"], in: changeRepo)
+        try? "un\ndeux\n".write(toFile: changeRepo + "/a.txt", atomically: true, encoding: .utf8)
+        _ = AgentChangesModel.git(["add", "-A"], in: changeRepo)
+        _ = AgentChangesModel.git(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "init"], in: changeRepo)
+        try? "un\nDEUX\n".write(toFile: changeRepo + "/a.txt", atomically: true, encoding: .utf8)
+        try? "nouveau\n".write(toFile: changeRepo + "/b.txt", atomically: true, encoding: .utf8)
+        let changed = AgentChangesModel.read(folder: changeRepo) ?? []
+        let modified = changed.first { $0.path == "a.txt" }, added = changed.first { $0.path == "b.txt" }
+        check("changements : fichier modifié avec son diff", modified?.added == 1 && modified?.removed == 1
+              && modified?.diff.contains("+ DEUX") == true && modified?.diff.contains("- deux") == true)
+        check("changements : fichier nouveau", added?.isUntracked == true && added?.statusLabel == "nouveau")
+        check("changements : dossier hors git → nil", AgentChangesModel.read(folder: FileManager.default.temporaryDirectory.path + "/capri-pas-de-git-\(UUID().uuidString)") == nil)
+        try? FileManager.default.removeItem(atPath: changeRepo)
         let named = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Premiers mots")
         named.apply(["type": "system", "subtype": "session_title_changed", "title": "Nom de Claude Code"])
         named.suggestTitle("Titre de haiku")
