@@ -403,6 +403,16 @@ private struct ServicesSettingsPage: View {
                 Text("Ollama n'est pas lancé (ou pas installé).").foregroundStyle(.secondary)
             }
 
+            SectionTitle("Briefing du matin")
+            Toggle("Chaque jour, à l'heure choisie (dès que tu es devant ton Mac)",
+                   isOn: Binding(get: { settings.briefingEnabled }, set: { on in model.act { $0.setBriefing(enabled: on) } }))
+            Stepper("Heure : \(Briefing.label(minutes: settings.briefingMinutes))",
+                    value: Binding(get: { settings.briefingMinutes }, set: { m in model.act { $0.setBriefing(minutes: m) } }), in: 300...780, step: 15)
+                .frame(maxWidth: 260)
+            Toggle("Inclure mes mails importants (lus via mes connecteurs, en lecture seule)",
+                   isOn: Binding(get: { settings.briefingMail }, set: { on in model.act { $0.setBriefing(mail: on) } }))
+            Button("Lancer le briefing maintenant") { model.act { $0.runBriefing() } }
+
             SectionTitle("Voix")
             Toggle("Elle lit ses réponses à voix haute", isOn: Binding(get: { settings.voiceEnabled }, set: { on in model.act { $0.setVoiceEnabled(on) } }))
             let voices = SpeechOut.frenchVoices()

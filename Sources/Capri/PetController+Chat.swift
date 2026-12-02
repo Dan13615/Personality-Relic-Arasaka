@@ -225,4 +225,33 @@ extension PetController {
         }
         chat.model.appendNotice("✂︎ Texte sélectionné :\n« \(preview) »", buttons: buttons)
     }
+
+    // MARK: Briefing du matin (voir Chat/Briefing.swift)
+
+    /// Appelé régulièrement (battement de cœur) : lance le briefing s'il est dû et que tu es là.
+    func checkBriefing() {
+        let idleSeconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0) ?? .mouseMoved)
+        guard idleSeconds < 120, Briefing.isDue(settings: settings, lastDay: Briefing.lastDay) else { return }
+        runBriefing()
+    }
+
+    func runBriefing() {
+        let sessions = agentManager.agents.filter { $0.isRunning || $0.light == .working || $0.light == .waiting }
+            .map { "\($0.title) (\($0.repo?.name ?? ($0.folder as NSString).lastPathComponent)) — \($0.light == .waiting ? "attend ta réponse" : "au travail")" }
+            + agentManager.externals.filter { $0.status == "busy" || $0.status == "waiting" }.map { "\($0.name) — session \($0.kind)" }
+        let prompt = Briefing.prompt(events: Briefing.todayEvents(calendar), sessions: sessions, includeMail: settings.briefingMail)
+        if !chat.isOpen { toggleChat() }
+        guard !chat.model.isAnswering else { return }   // elle répond déjà : on réessaiera au prochain tour
+        Briefing.markDone()
+        chat.model.input = prompt
+        chat.model.send(display: "☀️ Briefing du matin")
+        log.notice("Briefing du matin lancé")
+    }
+
+    func setBriefing(enabled: Bool? = nil, minutes: Int? = nil, mail: Bool? = nil) {
+        if let enabled { settings.briefingEnabled = enabled }
+        if let minutes { settings.briefingMinutes = min(max(minutes, 0), 24 * 60 - 1) }
+        if let mail { settings.briefingMail = mail }
+        settings.save()
+    }
 }

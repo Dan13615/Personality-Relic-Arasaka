@@ -376,6 +376,18 @@ Tes commits restent signés avec ta clé GPG (le bac à sable laisse git parler 
 Elle ne pousse jamais sans que tu le demandes, et ne commite jamais de secrets.
 Pour couper ces pouvoirs : `"devPowers" : false` dans settings.json.
 
+### Mémoire, texte sélectionné et briefing
+
+- **Mémoire.** Dis-lui « retiens que… » : elle ajoute le fait à
+  ~/Library/Application Support/Capri/memoire.md (hors du dépôt, c'est personnel) et le relit à
+  chaque message. Réglages → Capri → Mémoire pour le lire et le corriger.
+- **Texte sélectionné.** Sélectionne du texte dans n'importe quelle app et presse ⌃⌥E (réglable
+  dans Réglages → Capri ; Capri n'écrase jamais un raccourci déjà pris) : la bulle propose
+  « Explique », « Traduis », « Corrige ». La sélection n'est lue qu'au moment où tu presses.
+- **Briefing du matin.** Réglages → Services : chaque jour à l'heure choisie (dès que tu es devant
+  ton Mac), ou « Lancer maintenant » : agenda du jour, sessions en cours et, si coché, tes mails
+  importants lus via tes connecteurs en lecture seule.
+
 ### Les autorisations macOS
 
 Capri ne demande une autorisation qu'au moment où une fonction en a besoin : l'agenda quand elle

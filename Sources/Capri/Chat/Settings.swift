@@ -58,6 +58,12 @@ struct CapriSettings: Codable {
     var radarScreen: String = ""
     /// Les agents du radar parlent avec la personnalité de Capri (Persona/capri.md).
     var agentPersona: Bool = true
+    /// Le briefing du matin : automatique (à l'heure choisie, au premier moment où tu es là) ou non.
+    var briefingEnabled: Bool = false
+    /// L'heure du briefing, en minutes depuis minuit (8 h 30 = 510).
+    var briefingMinutes: Int = 510
+    /// Inclure les mails importants (lus en lecture seule via tes connecteurs Claude).
+    var briefingMail: Bool = true
     /// Le raccourci « texte sélectionné → Explique / Traduis / Corrige » ("" = aucun), voir SelectionAssist.swift.
     var selectionShortcut: String = "ctrl-opt-e"
     /// Le panneau des discussions agrandi (presque tout l'écran) plutôt qu'au quart droit.
@@ -96,6 +102,9 @@ struct CapriSettings: Codable {
         radarScreen = try c.decodeIfPresent(String.self, forKey: .radarScreen) ?? d.radarScreen
         agentPersona = try c.decodeIfPresent(Bool.self, forKey: .agentPersona) ?? d.agentPersona
         sidePanelExpanded = try c.decodeIfPresent(Bool.self, forKey: .sidePanelExpanded) ?? d.sidePanelExpanded
+        briefingEnabled = try c.decodeIfPresent(Bool.self, forKey: .briefingEnabled) ?? d.briefingEnabled
+        briefingMinutes = try c.decodeIfPresent(Int.self, forKey: .briefingMinutes) ?? d.briefingMinutes
+        briefingMail = try c.decodeIfPresent(Bool.self, forKey: .briefingMail) ?? d.briefingMail
         selectionShortcut = try c.decodeIfPresent(String.self, forKey: .selectionShortcut) ?? d.selectionShortcut
     }
 

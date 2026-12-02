@@ -83,12 +83,16 @@ final class ChatModel: ObservableObject, ToolObserver {
 
     // MARK: - Envoi
 
-    func send() {
+    /// `display` : ce qu'on montre dans la bulle s'il diffère du message envoyé (le briefing
+    /// affiche « ☀️ Briefing du matin » au lieu de sa longue consigne).
+    func send() { send(display: nil) }
+
+    func send(display: String?) {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isAnswering else { return }
         input = ""
         speaker?.stop()   // nouveau message : elle se tait
-        messages.append(Message(role: .user, text: text))
+        messages.append(Message(role: .user, text: display ?? text))
         isAnswering = true
         isWaitingFirstWords = true
         parser = MoodParser()

@@ -343,6 +343,20 @@ enum DevSelfTest {
         // Texte sélectionné : trois actions, le texte suit la consigne ; raccourcis sans ⌃⌥C ni ⌃⌥V (déjà à Capri).
         check("sélection : Explique / Traduis / Corrige", SelectionAssist.actions.map(\.title) == ["Explique", "Traduis", "Corrige"]
               && SelectionAssist.prompt(instruction: "Explique", text: "abc") == "Explique :\n\nabc")
+        // Briefing : dû à l'heure choisie, une fois par jour, pas l'après-midi ; mails en lecture seule.
+        var briefing = CapriSettings()
+        briefing.briefingEnabled = true
+        briefing.briefingMinutes = 8 * 60 + 30
+        let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
+        let early = Calendar.current.date(bySettingHour: 8, minute: 0, second: 0, of: Date()) ?? Date()
+        let afternoon = Calendar.current.date(bySettingHour: 15, minute: 0, second: 0, of: Date()) ?? Date()
+        check("briefing : dû à 9 h, pas à 8 h ni à 15 h", Briefing.isDue(settings: briefing, now: morning, lastDay: nil)
+              && !Briefing.isDue(settings: briefing, now: early, lastDay: nil) && !Briefing.isDue(settings: briefing, now: afternoon, lastDay: nil))
+        check("briefing : une seule fois par jour", !Briefing.isDue(settings: briefing, now: morning, lastDay: Briefing.dayKey(morning)))
+        let briefingText = Briefing.prompt(events: [("10:00", "Point équipe")], sessions: ["Radar (Capri)"], includeMail: true)
+        check("briefing : agenda, sessions et mails en lecture seule", briefingText.contains("10:00 : Point équipe")
+              && briefingText.contains("Radar (Capri)") && briefingText.contains("LECTURE SEULE")
+              && !Briefing.prompt(events: [], sessions: [], includeMail: false).contains("Gmail"))
         check("sélection : raccourcis distincts de ceux de Capri", !SelectionShortcut.allCases.contains { [kVK_ANSI_C, kVK_ANSI_V].contains($0.keyCode ?? -1) })
         print("\n\(passed) réussis, \(failed) échoués")
         exit(failed == 0 ? 0 : 1)
