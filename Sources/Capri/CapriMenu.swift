@@ -45,6 +45,13 @@ final class CapriMenu: NSObject, NSMenuDelegate {
         menu.addItem(item("Nouvelle conversation", #selector(newConversation)))
         menu.addItem(.separator())
 
+        // Bascule entre les deux modes : Capri HUB (bandeau radar en haut, avatar caché) et l'avatar.
+        let hub = item("Capri HUB", #selector(toggleHub))
+        hub.state = controller.radarMode ? .on : .off
+        hub.toolTip = "Coché : le bandeau HUB en haut de l'écran (avatar caché). Décoché : Capri se balade sur le bureau."
+        menu.addItem(hub)
+        menu.addItem(.separator())
+
         menu.addItem(item(controller.machine.isCalm ? "Reprendre" : "Rester tranquille", #selector(toggleCalm)))
         menu.addItem(item(controller.machine.state == .sleeping ? "Réveiller" : "Dormir", #selector(toggleSleep)))
         menu.addItem(.separator())
@@ -61,6 +68,7 @@ final class CapriMenu: NSObject, NSMenuDelegate {
 
     @objc private func toggleChat() { controller.toggleChat() }
     @objc private func newConversation() { controller.newConversation() }
+    @objc private func toggleHub() { controller.toggleRadar() }
     @objc private func toggleCalm() { controller.toggleCalm() }
     @objc private func toggleSleep() { controller.toggleSleep() }
     @objc private func openSettings() { controller.showSettings() }

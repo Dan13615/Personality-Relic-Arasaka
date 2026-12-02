@@ -184,17 +184,38 @@ final class SettingsModel: ObservableObject {
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
+    // Pas de TabView : sur macOS récent, elle range les onglets dans un petit bouton. On dessine
+    // donc nous-mêmes une barre d'onglets en ligne, en haut de la fenêtre (icône + nom).
     var body: some View {
-        TabView(selection: $model.tab) {
-            ForEach(SettingsTab.allCases) { tab in
-                ScrollView { page(tab).padding(20).frame(maxWidth: .infinity, alignment: .leading) }
-                    .tabItem { Label(tab.title, systemImage: tab.icon) }
-                    .tag(tab)
-            }
+        VStack(spacing: 0) {
+            tabBar
+            Divider()
+            ScrollView { page(model.tab).padding(20).frame(maxWidth: .infinity, alignment: .leading) }
         }
         .frame(minWidth: 600, minHeight: 500)
         // `revision` lu ici : chaque rafraîchissement redessine toute la fenêtre.
         .id(model.revision >= 0 ? "settings" : "")
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(SettingsTab.allCases) { tab in
+                let selected = tab == model.tab
+                Button { model.tab = tab } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: tab.icon).font(.system(size: 17))
+                        Text(tab.title).font(.system(size: 11, weight: selected ? .semibold : .regular))
+                    }
+                    .frame(width: 92, height: 50)
+                    .foregroundStyle(selected ? Theme.magenta : Color.secondary)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Theme.magenta.opacity(0.12) : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder private func page(_ tab: SettingsTab) -> some View {

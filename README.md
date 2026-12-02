@@ -39,7 +39,7 @@ commande suffisent pour `swift build` et `Scripts/run.sh`.
 | Clic (ou ⌃⌥C, n'importe où) | Ouvre ou ferme la bulle de discussion. 3 clics rapides : elle se débat. |
 | Va-et-vient de la souris sur elle | Caresse : yeux en cœur, rebonds, petits cœurs, et une petite réplique. |
 | Glisser | Tu l'attrapes (pose « pull »), elle se débat si tu secoues. Lâchée, elle tombe et s'écrase au sol. |
-| Clic droit / icône de la barre des menus | Menu court : Discuter, Nouvelle conversation, Rester tranquille / Reprendre, Dormir / Réveiller, **Réglages…** (⌘,), Quitter. Tout le reste (cerveau, modèle, skin, taille, voix, radar, agenda, Google, autorisations, lancer au démarrage) est dans la fenêtre de réglages, qui s'ouvre toute seule au premier lancement. |
+| Clic droit / icône de la barre des menus | Menu court : Discuter, Nouvelle conversation, **Capri HUB** (coché = bandeau HUB, décoché = avatar), Rester tranquille / Reprendre, Dormir / Réveiller, **Réglages…** (⌘,), Quitter. Tout le reste (cerveau, modèle, skin, taille, voix, radar, agenda, Google, autorisations, lancer au démarrage) est dans la fenêtre de réglages, qui s'ouvre toute seule au premier lancement. |
 | 3 min sans toucher l'ordi | Elle s'endort. N'importe quelle action la réveille. |
 
 Les clics sur les zones transparentes autour d'elle passent à travers, et cliquer sur elle ne
