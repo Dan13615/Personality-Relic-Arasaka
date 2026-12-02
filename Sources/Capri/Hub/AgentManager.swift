@@ -111,7 +111,21 @@ final class AgentManager: ObservableObject {
     private(set) var liveSessionIDs: Set<String> = []
 
     /// Chaque changement d'un agent redessine le bandeau et le panneau, et sera enregistré.
+    /// Durée et coût de chaque tour (usage.jsonl), pour les totaux par session et par jour.
+    lazy var usage: UsageLog = {
+        let log = UsageLog()
+        usageSubscription = log.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        return log
+    }()
+    private var usageSubscription: AnyCancellable?
+
     private func track(_ agent: AgentRunner) {
+        agent.sessionUsage = usage.totals(session: agent.sessionID)
+        agent.onUsage = { [weak self, weak agent] record in
+            guard let self else { return }
+            self.usage.append(record)
+            agent?.sessionUsage = self.usage.totals(session: record.sessionID)
+        }
         agent.onTurnEnded = { [weak self] in self?.onTurnEnded($0); self?.schedulePersist() }
         agent.onNeedsPermission = { [weak self] in self?.onNeedsPermission($0) }
         subscriptions[agent.id] = agent.objectWillChange.sink { [weak self] _ in

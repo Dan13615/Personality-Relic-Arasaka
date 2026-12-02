@@ -570,6 +570,12 @@ struct RadarStripView: View {
                 Text("AUTRES SESSIONS").font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.magenta).padding(.top, 2)
                 ForEach(orphans.sorted { $0.startedAt > $1.startedAt }.prefix(8)) { session in sessionRow(session, indent: "") }
             }
+            // Les totaux du jour (agents de Capri) : tours, durée, coût équivalent API.
+            let today = agents.usage.totals(day: Date())
+            if today.turns > 0 {
+                Text("AUJOURD'HUI · " + today.label).font(Theme.mono(9.5)).foregroundStyle(Theme.dim).padding(.top, 2)
+                    .help("Avec un abonnement, ce coût n'est pas facturé : c'est l'équivalent au tarif de l'API.")
+            }
             Menu {
                 ForEach(allRepos) { repo in Button("\(repo.name) · \(repo.branchLabel)") { onLaunch(repo) } }
             } label: {

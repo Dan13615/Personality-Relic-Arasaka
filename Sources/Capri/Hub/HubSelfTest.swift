@@ -144,6 +144,18 @@ enum HubSelfTest {
         check("changements : fichier nouveau", added?.isUntracked == true && added?.statusLabel == "nouveau")
         check("changements : dossier hors git → nil", AgentChangesModel.read(folder: FileManager.default.temporaryDirectory.path + "/capri-pas-de-git-\(UUID().uuidString)") == nil)
         try? FileManager.default.removeItem(atPath: changeRepo)
+        // Coût et durée : cumul du CLI → coût du tour, totaux par session et par jour.
+        check("coût : cumul 0,30 puis 0,50 → tour à 0,20", abs((UsageLog.turnCost(reported: 0.5, previousCumulative: 0.3) ?? 0) - 0.2) < 0.0001
+              && UsageLog.turnCost(reported: 0.1, previousCumulative: 0.3) == 0.1 && UsageLog.turnCost(reported: nil, previousCumulative: 0) == nil)
+        let usageFile = FileManager.default.temporaryDirectory.appendingPathComponent("capri-usage-\(UUID().uuidString).jsonl")
+        let usageLog = UsageLog(fileURL: usageFile)
+        usageLog.append(UsageRecord(date: Date(), sessionID: "s1", title: "A", folder: "/p", seconds: 90, cost: 0.4))
+        usageLog.append(UsageRecord(date: Date(), sessionID: "s1", title: "A", folder: "/p", seconds: 30, cost: 0.1))
+        usageLog.append(UsageRecord(date: Date().addingTimeInterval(-3 * 86_400), sessionID: "s2", title: "B", folder: "/p", seconds: 60, cost: 1))
+        let reloaded = UsageLog(fileURL: usageFile)
+        check("coût : totaux par session et par jour, relus du fichier", reloaded.totals(session: "s1") == UsageTotals(turns: 2, seconds: 120, cost: 0.5)
+              && reloaded.totals(day: Date()).turns == 2 && reloaded.totals(session: "s1").label == "2 tours · 2 min · ≈ 0.50 $ éq. API")
+        try? FileManager.default.removeItem(at: usageFile)
         let named = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Premiers mots")
         named.apply(["type": "system", "subtype": "session_title_changed", "title": "Nom de Claude Code"])
         named.suggestTitle("Titre de haiku")

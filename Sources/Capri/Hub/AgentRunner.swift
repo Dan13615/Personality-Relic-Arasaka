@@ -131,6 +131,12 @@ final class AgentRunner: ObservableObject, Identifiable {
 
     /// Appelé à la fin d'un tour (pour l'alerte « Agent fini »), et quand une permission attend.
     var onTurnEnded: (AgentRunner) -> Void = { _ in }
+    /// Un tour s'est terminé : sa durée et son coût (équivalent API), voir Usage.swift.
+    var onUsage: (UsageRecord) -> Void = { _ in }
+    /// Les totaux de cette session (tours, durée, coût), tenus à jour par AgentManager.
+    @Published var sessionUsage = UsageTotals()
+    /// Le coût cumulé annoncé par le programme `claude` en cours (remis à zéro à chaque lancement).
+    private var cumulativeCost = 0.0
     var onNeedsPermission: (AgentRunner) -> Void = { _ in }
     /// Vrai quand sa vue d'avancée est ouverte : pas d'alerte, et la lumière verte passe au gris.
     var isViewed = false { didSet { if isViewed, light == .finished { light = .idle } } }
@@ -237,6 +243,7 @@ final class AgentRunner: ObservableObject, Identifiable {
         self.process = process
         self.input = stdin.fileHandleForWriting
         isRunning = true
+        cumulativeCost = 0
         stopRequested = false
     }
 
@@ -366,7 +373,12 @@ final class AgentRunner: ObservableObject, Identifiable {
             let seconds = (durationMs ?? Date().timeIntervalSince(turnStartedAt) * 1000) / 1000
             var line = stopRequested ? "■ Interrompu" : isError ? "✗ Terminé avec une erreur" : "✓ Terminé"
             line += String(format: " en %.0f s", seconds)
-            if let cost { line += String(format: " · %.2f $", cost) }
+            let turnCost = UsageLog.turnCost(reported: cost, previousCumulative: cumulativeCost)
+            if let cost { cumulativeCost = cost }
+            if let turnCost { line += String(format: " · ≈ %.2f $ éq. API", turnCost) }
+            if let sessionID, durationMs != nil {
+                onUsage(UsageRecord(date: Date(), sessionID: sessionID, title: title, folder: folder, seconds: seconds, cost: turnCost))
+            }
             append(AgentEntry(id: UUID().uuidString, kind: isError && !stopRequested ? .error : .result, text: line,
                               detail: isError && !stopRequested ? text : ""))
             if stopRequested {

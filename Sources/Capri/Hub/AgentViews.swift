@@ -196,6 +196,7 @@ struct AgentProgressView: View {
         if let repo = agent.repo { parts.append("\(repo.name) · \(repo.branchLabel)") }
         if agent.workingDirectory != agent.folder { parts.append("worktree " + (agent.workingDirectory as NSString).lastPathComponent) }
         if !agent.options.model.isEmpty { parts.append(agent.options.model) }
+        if agent.sessionUsage.turns > 0 { parts.append(agent.sessionUsage.label) }
         return parts.joined(separator: " · ")
     }
 
