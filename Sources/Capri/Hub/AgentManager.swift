@@ -57,7 +57,8 @@ final class AgentManager: ObservableObject {
 
     /// Lance un agent dans un dossier.
     @discardableResult
-    func launch(folder: String, repo: GitRepoInfo?, options: AgentOptions, prompt: String) -> AgentRunner? {
+    /// `attachments` : des fichiers joints (glisser-déposer ou 📎), voir Attachments.swift.
+    func launch(folder: String, repo: GitRepoInfo?, options: AgentOptions, prompt: String, attachments: [URL] = []) -> AgentRunner? {
         var options = options
         // « Comme dans VS Code » : le mode de tes sessions de l'extension (auto, default…).
         if options.mode.isEmpty { options.mode = AgentModes.resolveDefault() }
@@ -69,7 +70,9 @@ final class AgentManager: ObservableObject {
             agent.onTurnEnded = { [weak self] in self?.onTurnEnded($0) }
             agent.onNeedsPermission = { [weak self] in self?.onNeedsPermission($0) }
             self.track(agent)
-            agent.start(prompt: prompt, executable: executable, mcpConfig: nil)
+            agent.start(prompt: PromptAttachments.compose(prompt, attachments),
+                        display: attachments.isEmpty ? nil : PromptAttachments.display(prompt, attachments),
+                        executable: executable, mcpConfig: nil)
             log.notice("Agent lancé dans \(folder, privacy: .public)")
             // En parallèle : un vrai titre court (haiku), qui remplace les premiers mots du prompt.
             Task { @MainActor [weak self] in
@@ -83,14 +86,16 @@ final class AgentManager: ObservableObject {
         return agent
     }
 
-    func send(_ prompt: String, to agent: AgentRunner) {
+    func send(_ prompt: String, to agent: AgentRunner, attachments: [URL] = []) {
         // Jamais deux programmes sur la même session : si VS Code (ou un autre) l'a rouverte, on n'y écrit pas.
         if !agent.isRunning, let id = agent.sessionID, liveSessionIDs.contains(id) {
             agent.liveElsewhere = true
             return
         }
         withClaude { [weak self] executable in
-            agent.send(prompt, executable: executable, mcpConfig: nil)
+            agent.send(PromptAttachments.compose(prompt, attachments),
+                       display: attachments.isEmpty ? nil : PromptAttachments.display(prompt, attachments),
+                       executable: executable, mcpConfig: nil)
             self?.schedulePersist()
         }
     }
@@ -255,7 +260,7 @@ final class AgentManager: ObservableObject {
     /// « Continuer ici » : un agent de Capri qui reprend une COPIE de la session (--fork-session),
     /// avec l'historique de la vue au-dessus. La session de VS Code n'est jamais modifiée.
     @discardableResult
-    func continueHere(_ viewer: AgentRunner, prompt: String) -> AgentRunner? {
+    func continueHere(_ viewer: AgentRunner, prompt: String, attachments: [URL] = []) -> AgentRunner? {
         guard let sessionID = viewer.externalSessionID else { return nil }
         var options = AgentOptions()
         options.mode = AgentModes.resolveDefault()
@@ -267,7 +272,9 @@ final class AgentManager: ObservableObject {
         track(agent)
         agents.insert(agent, at: 0)
         withClaude({ executable in
-            agent.start(prompt: prompt, executable: executable, mcpConfig: nil, forkFrom: sessionID)
+            agent.start(prompt: PromptAttachments.compose(prompt, attachments),
+                        display: attachments.isEmpty ? nil : PromptAttachments.display(prompt, attachments),
+                        executable: executable, mcpConfig: nil, forkFrom: sessionID)
         }, missing: {
             agent.apply(["type": "result", "is_error": true, "result": "claude introuvable", "duration_ms": 0.0])
         })

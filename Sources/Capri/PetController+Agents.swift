@@ -23,7 +23,8 @@ extension PetController {
     func launch(_ draft: LauncherModel) {
         settings.agentOptions = draft.options
         settings.save()
-        if let agent = agentManager.launch(folder: draft.folder, repo: draft.repo, options: draft.options, prompt: draft.prompt) {
+        if let agent = agentManager.launch(folder: draft.folder, repo: draft.repo, options: draft.options, prompt: draft.prompt,
+                                            attachments: draft.attachments) {
             sidePanel.replace(draft: draft, with: agent)
         }
     }

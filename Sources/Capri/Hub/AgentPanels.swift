@@ -43,7 +43,7 @@ final class SidePanelModel: ObservableObject {
 /// Les actions du panneau, fournies par le contrôleur (lancer, relancer, arrêter…).
 struct SideActions {
     var launch: (LauncherModel) -> Void = { _ in }
-    var send: (AgentRunner, String) -> Void = { _, _ in }
+    var send: (AgentRunner, String, [URL]) -> Void = { _, _, _ in }
     var stop: (AgentRunner) -> Void = { _ in }
     var openVSCode: (AgentRunner) -> Void = { _ in }
     var terminal: (AgentRunner) -> Void = { _ in }
@@ -265,7 +265,7 @@ struct SidePanelView: View {
                 switch model.current {
                 case .agent(let agent)?:
                     AgentProgressView(agent: agent,
-                                      onSend: { actions().send(agent, $0) },
+                                      onSend: { actions().send(agent, $0, $1) },
                                       onStop: { actions().stop(agent) },
                                       onClose: { actions().hide() },
                                       onOpenVSCode: { actions().openVSCode(agent) },
@@ -387,6 +387,8 @@ struct ComposerView: View {
                     }
                 }
                 .frame(minHeight: 90, maxHeight: 160)
+                // Fichiers joints : 📎 ou glisser-déposer sur ce cadre (logs, captures…).
+                if !rendering { AttachmentBar(files: $model.attachments) }
                 // Les réglages, sous la zone de texte, comme dans l'extension.
                 HStack(spacing: 6) {
                     selector(model.options.model.isEmpty ? "Par défaut" : (model.models.first { $0.value == model.options.model }?.displayName ?? model.options.model)) {
@@ -427,6 +429,7 @@ struct ComposerView: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.35)))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.magenta.opacity(0.4)))
+            .acceptsFileDrop($model.attachments)
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

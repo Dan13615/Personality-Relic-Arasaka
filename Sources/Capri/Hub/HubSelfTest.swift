@@ -100,6 +100,21 @@ enum HubSelfTest {
             ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "x1", "content": "fini", "is_error": true]]]],
         ])
         check("sous-agents : relus dans un transcript", scanned.count == 1 && scanned[0].state == .failed && scanned[0].parent == nil)
+        // Fichiers joints : petit texte en entier, gros log = seulement la fin, binaire = juste le chemin.
+        let attachDir = FileManager.default.temporaryDirectory.appendingPathComponent("capri-attach-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: attachDir, withIntermediateDirectories: true)
+        let small = attachDir.appendingPathComponent("petit.log"), big = attachDir.appendingPathComponent("gros.log")
+        let binary = attachDir.appendingPathComponent("image.bin")
+        try? "erreur: boum\n".write(to: small, atomically: true, encoding: .utf8)
+        try? ((1...20_000).map { "ligne \($0) ok" }.joined(separator: "\n") + "\nDERNIERE ERREUR").write(to: big, atomically: true, encoding: .utf8)
+        try? Data([0x89, 0x50, 0x00, 0x01]).write(to: binary)
+        let composed = PromptAttachments.compose("Regarde ça", [small, big, binary])
+        check("joints : petit fichier en entier", composed.hasPrefix("Regarde ça") && composed.contains("erreur: boum"))
+        check("joints : gros log → la fin seulement", composed.contains("DERNIERE ERREUR") && !composed.contains("ligne 1 ok\n")
+              && composed.contains("seule la FIN"))
+        check("joints : binaire → chemin seulement", composed.contains(binary.path) && composed.contains("non inclus"))
+        check("joints : le journal montre 📎 nom", PromptAttachments.display("Regarde ça", [small]) == "Regarde ça\n📎 petit.log")
+        try? FileManager.default.removeItem(at: attachDir)
         let named = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Premiers mots")
         named.apply(["type": "system", "subtype": "session_title_changed", "title": "Nom de Claude Code"])
         named.suggestTitle("Titre de haiku")
@@ -538,7 +553,7 @@ enum HubSelfTest {
                  "options": [["label": "en_cours", "description": ""], ["label": "bloqué", "description": "attend un tiers"], ["label": "abandonné", "description": ""]]]]]]])
         cards.apply(["type": "control_request", "request_id": "p", "request": ["subtype": "can_use_tool", "tool_name": "ExitPlanMode",
             "input": ["plan": "## Plan\n1. Écrire `states.ts`\n2. Ajouter les **libellés** i18n\n3. Lancer les tests"]]])
-        png(AgentProgressView(agent: cards, onSend: { _ in }, onStop: {}, onClose: {}, onOpenVSCode: {}, onTerminal: {}, onRemove: {}, rendering: true)
+        png(AgentProgressView(agent: cards, onSend: { _, _ in }, onStop: {}, onClose: {}, onOpenVSCode: {}, onTerminal: {}, onRemove: {}, rendering: true)
             .frame(width: 460, height: 900).background(Theme.background), "cartes-question-plan.png")
         side.selected = SideTab.agent(resumed).id
         png(SidePanelView(model: side, actions: { SideActions() }, rendering: true).frame(width: 450, height: 700), "onglet-restaure.png")

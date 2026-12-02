@@ -169,8 +169,10 @@ final class AgentRunner: ObservableObject, Identifiable {
 
     // MARK: Lancement et relance
 
-    func start(prompt: String, executable: URL, mcpConfig: String?, forkFrom: String? = nil) {
-        append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: prompt))
+    /// `display` : ce qu'on montre dans le journal quand il diffère de ce qu'on envoie
+    /// (fichiers joints : on montre « 📎 nom », on envoie leur contenu).
+    func start(prompt: String, display: String? = nil, executable: URL, mcpConfig: String?, forkFrom: String? = nil) {
+        append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: display ?? prompt))
         let folder = self.folder, repo = self.repo, persona = usePersona
         DispatchQueue.global(qos: .userInitiated).async {
             let changed = (Git.run(["status", "--porcelain"], in: folder) ?? "")
@@ -189,8 +191,8 @@ final class AgentRunner: ObservableObject, Identifiable {
     }
 
     /// Une relance (message de suivi). Si le programme est fermé, on le relance avec --resume.
-    func send(_ prompt: String, executable: URL, mcpConfig: String?) {
-        append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: prompt))
+    func send(_ prompt: String, display: String? = nil, executable: URL, mcpConfig: String?) {
+        append(AgentEntry(id: UUID().uuidString, kind: .prompt, text: display ?? prompt))
         if process?.isRunning != true {
             guard let sessionID else { fail("Session introuvable : impossible de reprendre."); return }
             let context = Self.context(folder: folder, repo: repo, changedFiles: [], persona: usePersona)

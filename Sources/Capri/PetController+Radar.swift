@@ -94,13 +94,13 @@ extension PetController {
         }
         sidePanel.actions = SideActions(
             launch: { [weak self] draft in self?.launch(draft) },
-            send: { [weak self] agent, text in
+            send: { [weak self] agent, text, files in
                 guard let self else { return }
                 if agent.isExternal {
                     // « Continuer ici » : une copie de la session, dans un nouvel onglet.
-                    if let copy = self.agentManager.continueHere(agent, prompt: text) { self.sidePanel.open(copy) }
+                    if let copy = self.agentManager.continueHere(agent, prompt: text, attachments: files) { self.sidePanel.open(copy) }
                 } else {
-                    self.agentManager.send(text, to: agent)
+                    self.agentManager.send(text, to: agent, attachments: files)
                 }
             },
             stop: { agent in agent.stop() },

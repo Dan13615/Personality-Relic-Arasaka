@@ -46,6 +46,8 @@ final class LauncherModel: ObservableObject {
     let folder: String
     let repo: GitRepoInfo?
     @Published var prompt = ""
+    /// Fichiers joints au prompt (voir Attachments.swift).
+    @Published var attachments: [URL] = []
     @Published var options: AgentOptions
     let models: [ClaudeModelInfo]
     /// Un autre agent de Capri travaille déjà ici : on conseille un worktree.
@@ -90,7 +92,8 @@ final class LauncherModel: ObservableObject {
 /// Ce que fait l'agent, comme dans l'extension VS Code : texte, outils, diff, tâches, cartes d'autorisation.
 struct AgentProgressView: View {
     @ObservedObject var agent: AgentRunner
-    var onSend: (String) -> Void
+    /// Le texte et les fichiers joints.
+    var onSend: (String, [URL]) -> Void
     var onStop: () -> Void
     var onClose: () -> Void
     var onOpenVSCode: () -> Void
@@ -100,6 +103,7 @@ struct AgentProgressView: View {
     /// Panneau agrandi : les messages dans une colonne centrée (lisible), pas sur toute la largeur.
     var wide = false
     @State private var reply = ""
+    @State private var files: [URL] = []
     static let size = CGSize(width: 560, height: 640)
 
     var body: some View {
@@ -303,7 +307,7 @@ struct AgentProgressView: View {
             .padding(.horizontal, 12).padding(.vertical, 9)
         } else if agent.light == .interrupted && !agent.isRunning {
             VStack(spacing: 6) {
-                Button { onSend("Continue là où tu t'es arrêtée.") } label: {
+                Button { onSend("Continue là où tu t'es arrêtée.", []) } label: {
                     Text("▶ Reprendre").font(Theme.mono(11.5, .bold)).foregroundStyle(Theme.background)
                         .padding(.horizontal, 14).padding(.vertical, 5)
                         .background(Capsule().fill(AgentLightView.color(.interrupted)))
@@ -329,7 +333,20 @@ struct AgentProgressView: View {
     }
 
     private var replyBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !files.isEmpty && !rendering { AttachmentBar(files: $files, compact: true).padding(.horizontal, 12).padding(.top, 6) }
+            replyRow
+        }
+        .acceptsFileDrop($files)
+    }
+
+    private var replyRow: some View {
         HStack(spacing: 8) {
+            if !rendering {
+                IconButton("paperclip", help: "Joindre des fichiers (ou glisse-les ici)", tint: Theme.dim, size: 16) {
+                    for url in PromptAttachments.pick() where !files.contains(url) { files.append(url) }
+                }
+            }
             // Entrée = nouvelle ligne, ⌘↩ = envoyer (comme dans l'extension).
             Group {
                 if rendering {
@@ -360,8 +377,10 @@ struct AgentProgressView: View {
     private func send() {
         let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        let joined = files
         reply = ""
-        onSend(text)
+        files = []
+        onSend(text, joined)
     }
 
 }

@@ -496,6 +496,11 @@ pour leur fenêtre. Quand la session est au repos, le champ du bas devient « Co
 lance un agent sur une COPIE de la session (`--resume <id> --fork-session`), sans jamais écrire dans
 celle que VS Code a ouverte.
 
+**Joindre des fichiers.** Dans la zone de prompt (nouvelle discussion ou réponse), glisse des
+fichiers depuis le Finder, ou clique sur 📎 pour les choisir. Claude reçoit le chemin et le
+contenu : un petit fichier texte en entier, un gros log seulement sa fin (150 Ko, là où sont les
+erreurs récentes), un fichier binaire (image, PDF) juste son chemin. Le journal affiche « 📎 nom ».
+
 **Autorisation d'Accessibilité.** Pour lire le titre et la position des fenêtres de VS Code (et
 les mettre devant), macOS exige l'autorisation d'Accessibilité. Capri la demande une seule fois
 dans la vie de l'app, la première fois que le radar s'allume ; tant qu'elle manque, le bandeau affiche « Autorise Capri dans Réglages >
