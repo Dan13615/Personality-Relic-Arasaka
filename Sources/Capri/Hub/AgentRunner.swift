@@ -147,6 +147,14 @@ final class AgentRunner: ObservableObject, Identifiable {
     private var toolNames: [String: String] = [:]          // tool_use_id → nom
     private var taskIDsByToolUse: [String: String] = [:]   // tool_use_id de TaskCreate → sujet
     private var stderrTail = ""
+    /// Vrai quand Claude Code a nommé la session lui-même : ce nom passe avant celui de haiku.
+    private var titleFromClaudeCode = false
+
+    /// Le titre court proposé par SessionTitle (haiku). Ignoré si Claude Code a déjà donné un nom.
+    func suggestTitle(_ suggested: String) {
+        guard !titleFromClaudeCode, !suggested.isEmpty else { return }
+        title = suggested
+    }
 
     init(folder: String, repo: GitRepoInfo?, options: AgentOptions, title: String) {
         self.folder = folder
@@ -320,6 +328,7 @@ final class AgentRunner: ObservableObject, Identifiable {
             workingDirectory = cwd
         case .titleChanged(let newTitle):
             title = newTitle
+            titleFromClaudeCode = true
         case .turnSummary(let detail):
             lastSummary = detail
         case .permissionRequest(let requestID, let request):

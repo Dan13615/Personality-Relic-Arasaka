@@ -75,6 +75,15 @@ enum HubSelfTest {
         // Agents : titre, arguments, interdits durs, lecture du flux stream-json.
         check("titre : premiers mots du prompt", AgentRunner.title(from: "corrige le bug du radar quand l'écran se réveille puis teste") == "Corrige le bug du radar quand…")
         check("titre : prompt vide → Agent", AgentRunner.title(from: "   ") == "Agent")
+        check("titre haiku : nettoyé (guillemets, « Titre : », point final)",
+              SessionTitle.clean("\"Corriger la bulle de Capri.\"\n") == "Corriger la bulle de Capri"
+              && SessionTitle.clean("Titre : réparer le radar") == "Réparer le radar" && SessionTitle.clean("  \n") == nil)
+        check("titre haiku : modèle rapide, sans outils ni session enregistrée",
+              SessionTitle.arguments(prompt: "x").contains("haiku") && SessionTitle.arguments(prompt: "x").contains("--no-session-persistence"))
+        let named = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Premiers mots")
+        named.apply(["type": "system", "subtype": "session_title_changed", "title": "Nom de Claude Code"])
+        named.suggestTitle("Titre de haiku")
+        check("titre : le nom donné par Claude Code passe avant haiku", named.title == "Nom de Claude Code")
         var options = AgentOptions()
         options.model = "opus"; options.effort = "high"; options.mode = "acceptEdits"
         let args = AgentRunner.arguments(options: options, title: "T", context: "C", mcpConfig: "{}", worktreeName: "wt", resume: nil)

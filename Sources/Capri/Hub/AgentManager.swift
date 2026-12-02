@@ -71,6 +71,12 @@ final class AgentManager: ObservableObject {
             self.track(agent)
             agent.start(prompt: prompt, executable: executable, mcpConfig: nil)
             log.notice("Agent lancé dans \(folder, privacy: .public)")
+            // En parallèle : un vrai titre court (haiku), qui remplace les premiers mots du prompt.
+            Task { @MainActor [weak self] in
+                guard let title = await SessionTitle.suggest(for: prompt, executable: executable) else { return }
+                agent.suggestTitle(title)
+                self?.schedulePersist()
+            }
         }, missing: {
             agent.apply(["type": "result", "is_error": true, "result": "claude introuvable", "duration_ms": 0.0])
         })
