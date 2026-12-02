@@ -531,6 +531,9 @@ private struct CapriSettingsPage: View {
             Toggle("Suivre mes sessions Claude (alertes de VS Code, terminal…)",
                    isOn: Binding(get: { settings.claudeHooks }, set: { _ in model.act { $0.toggleClaudeHooks() } }))
 
+            SectionTitle("Outils")
+            Button("Ouvrir le navigateur de Capri") { controller.browser.show() }
+
             SectionTitle("Fichiers")
             HStack {
                 Button("Ouvrir settings.json") { NSWorkspace.shared.open(CapriSettings.fileURL) }
