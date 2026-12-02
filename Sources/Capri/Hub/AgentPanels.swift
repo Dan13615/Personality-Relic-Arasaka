@@ -383,7 +383,8 @@ struct ComposerView: View {
                     } else {
                         // Entrée = nouvelle ligne, ⌘↩ = lancer.
                         GrowingField(text: $model.prompt, placeholder: "Que doit faire l'agent ici ?  (⌘↩ pour lancer)",
-                                     minHeight: 90, maxHeight: 160, autoFocus: true) { launch() }
+                                     minHeight: 90, maxHeight: 160, autoFocus: true,
+                                     onPasteFiles: { urls in for url in urls where !model.attachments.contains(url) { model.attachments.append(url) } }) { launch() }
                     }
                 }
                 .frame(minHeight: 90, maxHeight: 160)

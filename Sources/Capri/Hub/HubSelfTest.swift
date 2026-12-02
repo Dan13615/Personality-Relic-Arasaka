@@ -114,6 +114,19 @@ enum HubSelfTest {
               && composed.contains("seule la FIN"))
         check("joints : binaire → chemin seulement", composed.contains(binary.path) && composed.contains("non inclus"))
         check("joints : le journal montre 📎 nom", PromptAttachments.display("Regarde ça", [small]) == "Regarde ça\n📎 petit.log")
+        // ⌘V : une image du presse-papiers devient un PNG joint ; du texte reste du texte.
+        let board = NSPasteboard(name: NSPasteboard.Name("com.dan13615.capri.test-paste"))
+        board.clearContents()
+        let picture = NSImage(size: NSSize(width: 4, height: 4))
+        picture.lockFocus(); NSColor.red.setFill(); NSRect(x: 0, y: 0, width: 4, height: 4).fill(); picture.unlockFocus()
+        board.writeObjects([picture])
+        let pasted = PastedFiles.from(board, into: attachDir) ?? []
+        check("⌘V : une capture devient un PNG joint", pasted.count == 1 && pasted[0].pathExtension == "png"
+              && FileManager.default.fileExists(atPath: pasted[0].path))
+        board.clearContents()
+        board.setString("du texte", forType: .string)
+        check("⌘V : du texte n'est pas joint", PastedFiles.from(board, into: attachDir) == nil)
+        board.releaseGlobally()
         try? FileManager.default.removeItem(at: attachDir)
         // Onglet « Changements » : un vrai dépôt jetable, un fichier modifié et un nouveau.
         let changeRepo = FileManager.default.temporaryDirectory.appendingPathComponent("capri-changes-\(UUID().uuidString)").path

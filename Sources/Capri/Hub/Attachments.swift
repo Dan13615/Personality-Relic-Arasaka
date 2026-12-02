@@ -149,3 +149,31 @@ private struct FileDropModifier: ViewModifier {
             }
     }
 }
+
+/// Ce que ⌘V peut joindre : des fichiers copiés dans le Finder, ou une image (capture d'écran).
+enum PastedFiles {
+    /// Où vont les captures collées : hors de tes dépôts, dans le dossier de Capri.
+    static var directory: URL {
+        let dir = CapriSettings.supportDirectory.appendingPathComponent("captures", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// nil si le presse-papiers ne contient ni fichier ni image (alors : collage de texte normal).
+    static func from(_ board: NSPasteboard, into folder: URL? = nil) -> [URL]? {
+        // 1. Des fichiers copiés dans le Finder (⌘C sur un fichier).
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            return urls
+        }
+        // 2. Une image (sans texte à côté : du texte stylé avec une image dedans se colle en texte).
+        guard board.string(forType: .string) == nil,
+              let image = NSImage(pasteboard: board),
+              let tiff = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let url = (folder ?? directory).appendingPathComponent("capture-\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(4)).png")
+        do { try png.write(to: url) } catch { return nil }
+        return [url]
+    }
+}

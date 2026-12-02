@@ -381,7 +381,9 @@ struct AgentProgressView: View {
                 } else {
                     GrowingField(text: $reply,
                                  placeholder: (agent.isExternal ? "Continuer ici (une copie de la session)…" : agent.isRunning ? "Répondre à l'agent…" : "Relancer la session…") + "  ⌘↩",
-                                 maxHeight: 120, onCommit: send)
+                                 maxHeight: 120,
+                                 onPasteFiles: { urls in for url in urls where !files.contains(url) { files.append(url) } },
+                                 onCommit: send)
                 }
             }
             if !agent.isExternal && (agent.light == .working || agent.light == .waiting) {

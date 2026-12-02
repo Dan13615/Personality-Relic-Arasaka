@@ -16,6 +16,9 @@ struct MultilineField: NSViewRepresentable {
     var maxHeight: CGFloat = 140
     /// Prendre le clavier dès l'apparition (zone de prompt d'une nouvelle discussion).
     var autoFocus = false
+    /// ⌘V d'une image (capture d'écran) ou de fichiers copiés dans le Finder : ils deviennent des
+    /// fichiers joints. nil = ⌘V normal (texte seulement).
+    var onPasteFiles: (([URL]) -> Void)? = nil
     /// ⌘↩
     var onCommit: () -> Void
     /// Hauteur du contenu (le champ grandit avec le texte, jusqu'à `maxHeight`).
@@ -32,6 +35,8 @@ struct MultilineField: NSViewRepresentable {
         let textView = CapriTextView()
         textView.delegate = context.coordinator
         textView.onCommit = { context.coordinator.parent.onCommit() }
+        textView.onPasteFiles = { urls in context.coordinator.parent.onPasteFiles?(urls) }
+        textView.acceptsPastedFiles = { context.coordinator.parent.onPasteFiles != nil }
         textView.placeholder = placeholder
         textView.isRichText = false
         textView.allowsUndo = true
@@ -91,6 +96,19 @@ struct MultilineField: NSViewRepresentable {
 final class CapriTextView: NSTextView {
     var onCommit: () -> Void = {}
     var placeholder = ""
+    var onPasteFiles: ([URL]) -> Void = { _ in }
+    var acceptsPastedFiles: () -> Bool = { false }
+
+    /// ⌘V : une image dans le presse-papiers (⌘⇧⌃4, copie depuis Aperçu…) est enregistrée en PNG
+    /// et jointe au prompt ; des fichiers copiés dans le Finder sont joints tels quels.
+    /// Du texte se colle normalement.
+    override func paste(_ sender: Any?) {
+        if acceptsPastedFiles(), let urls = PastedFiles.from(NSPasteboard.general), !urls.isEmpty {
+            onPasteFiles(urls)
+            return
+        }
+        super.paste(sender)
+    }
 
     override func keyDown(with event: NSEvent) {
         let isReturn = event.keyCode == 36 || event.keyCode == 76   // Entrée, ou Entrée du pavé numérique
@@ -129,12 +147,13 @@ struct GrowingField: View {
     var minHeight: CGFloat = 20
     var maxHeight: CGFloat = 140
     var autoFocus = false
+    var onPasteFiles: (([URL]) -> Void)? = nil
     var onCommit: () -> Void
     @State private var height: CGFloat = 20
 
     var body: some View {
         MultilineField(text: $text, placeholder: placeholder, fontSize: fontSize, minHeight: minHeight, maxHeight: maxHeight,
-                       autoFocus: autoFocus, onCommit: onCommit, height: $height)
+                       autoFocus: autoFocus, onPasteFiles: onPasteFiles, onCommit: onCommit, height: $height)
             .frame(height: max(height, minHeight))
     }
 }
