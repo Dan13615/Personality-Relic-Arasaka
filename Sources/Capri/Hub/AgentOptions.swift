@@ -86,7 +86,7 @@ extension AgentRunner {
         """
     }
 
-    static func context(folder: String, repo: GitRepoInfo?, changedFiles: [String], persona: Bool = false) -> String {
+    nonisolated static func context(folder: String, repo: GitRepoInfo?, changedFiles: [String], persona: Bool = false) -> String {
         var lines: [String] = []
         if persona, let block = personaBlock() { lines += [block, ""] }
         lines.append("Contexte fourni par Capri (le compagnon de bureau de Daniil), qui t'a lancé depuis son radar :")

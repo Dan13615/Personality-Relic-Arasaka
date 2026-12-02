@@ -107,6 +107,7 @@ struct AgentProgressView: View {
             header
             Rectangle().fill(Theme.magenta.opacity(0.35)).frame(height: 1)
             if !agent.tasks.isEmpty { taskList.column(wide); Rectangle().fill(Theme.magenta.opacity(0.2)).frame(height: 1) }
+            if !agent.subagents.isEmpty { subagentTree.column(wide); Rectangle().fill(Theme.magenta.opacity(0.2)).frame(height: 1) }
             journal
             Rectangle().fill(Theme.magenta.opacity(0.35)).frame(height: 1)
             bottomBar.column(wide)
@@ -184,6 +185,29 @@ struct AgentProgressView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12).padding(.vertical, 7)
+    }
+
+    /// L'arbre des sous-agents (outil Task/Agent) : en cours en couleur, finis en gris.
+    private var subagentTree: some View {
+        let running = agent.subagents.filter { $0.state == .running }.count
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(running > 0 ? "SOUS-AGENTS · \(running) EN COURS / \(agent.subagents.count)" : "SOUS-AGENTS \(agent.subagents.count)")
+                .font(Theme.mono(9.5, .bold)).foregroundStyle(Theme.magenta)
+            ForEach(SubagentTracker.flattened(agent.subagents), id: \.agent.id) { item in
+                SubagentRow(subagent: item.agent, depth: item.depth, detail: activity(of: item.agent))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+    }
+
+    /// « 12 actions · Read App.swift » : ce que fait un sous-agent (connu seulement en direct,
+    /// pas dans un transcript relu).
+    private func activity(of subagent: AgentSubagent) -> String {
+        let tools = agent.entries.filter { $0.parent == subagent.id && $0.kind == .tool }
+        guard let last = tools.last else { return "" }
+        let count = tools.count > 1 ? "\(tools.count) actions · " : ""
+        return count + last.tool + (last.target.isEmpty ? "" : " " + String(last.target.prefix(40)))
     }
 
     @ViewBuilder private var journal: some View {

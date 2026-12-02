@@ -359,6 +359,8 @@ struct RadarSession: Identifiable {
     var isFrontWindow = false
     var agent: AgentRunner?
     var external: ExternalSession?
+    /// Ses sous-agents (Task/Agent), lus dans le flux (agents de Capri) ou dans le transcript (externes).
+    var subagents: [AgentSubagent] = []
 
     var isActive: Bool { light == .working || light == .waiting || light == .finished }
 }
@@ -437,13 +439,14 @@ struct RadarStripView: View {
             return RadarSession(id: agent.id.uuidString, light: agent.light, title: agent.title,
                          branch: place?.branchLabel ?? agent.repo?.branchLabel,
                          folder: agent.workingDirectory, startedAt: agent.startedAt, isCapri: true,
-                         isFrontWindow: frontPaths.contains(agent.folder), agent: agent)
+                         isFrontWindow: frontPaths.contains(agent.folder), agent: agent, subagents: agent.subagents)
         }
         let others = agents.externals.map { session in
             RadarSession(id: session.id, light: session.light ?? .idle, title: session.name,
                          branch: RadarTree.deepest(session.cwd, among: repos.map(\.path)).flatMap { p in repos.first { $0.path == p } }?.branchLabel,
                          folder: session.cwd, startedAt: session.startedAt, isCapri: false,
-                         isFrontWindow: frontPaths.contains(session.cwd), external: session)
+                         isFrontWindow: frontPaths.contains(session.cwd), external: session,
+                         subagents: agents.externalSubagents[session.sessionID] ?? [])
         }
         return mine + others
     }
@@ -611,9 +614,18 @@ struct RadarStripView: View {
     }
 
     /// Une session dans l'arbre : sa lumière, son titre, son étiquette (capri, vscode, terminal…).
+    /// Dessous, en retrait : ses sous-agents EN COURS (les finis restent visibles dans le panneau).
     private func sessionRow(_ session: RadarSession, indent: String) -> some View {
-        SessionRowView(session: session, indent: indent, tag: tag(session), onOpen: { open(session) },
-                       onRemove: session.agent.map { agent in { onRemoveAgent(agent) } })
+        VStack(alignment: .leading, spacing: 2) {
+            SessionRowView(session: session, indent: indent, tag: tag(session), onOpen: { open(session) },
+                           onRemove: session.agent.map { agent in { onRemoveAgent(agent) } })
+            ForEach(SubagentTracker.flattened(session.subagents).filter { $0.agent.state == .running }.prefix(6), id: \.agent.id) { item in
+                Button { open(session) } label: {
+                    SubagentRow(subagent: item.agent, indent: indent + "   ", depth: item.depth).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     private func tag(_ session: RadarSession) -> String {

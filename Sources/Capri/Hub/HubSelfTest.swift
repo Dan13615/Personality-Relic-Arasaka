@@ -80,6 +80,26 @@ enum HubSelfTest {
               && SessionTitle.clean("Titre : réparer le radar") == "Réparer le radar" && SessionTitle.clean("  \n") == nil)
         check("titre haiku : modèle rapide, sans outils ni session enregistrée",
               SessionTitle.arguments(prompt: "x").contains("haiku") && SessionTitle.arguments(prompt: "x").contains("--no-session-persistence"))
+        // Sous-agents : l'appel Task ouvre une branche, les actions du sous-agent portent son identifiant.
+        let boss = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Chef")
+        boss.apply(["type": "assistant", "message": ["content": [["type": "tool_use", "id": "t1", "name": "Task",
+                     "input": ["description": "Chercher les tests", "subagent_type": "Explore"]]]]])
+        boss.apply(["type": "assistant", "parent_tool_use_id": "t1", "message": ["content": [["type": "tool_use", "id": "t2", "name": "Agent",
+                     "input": ["description": "Lire un fichier"]]]]])
+        boss.apply(["type": "assistant", "parent_tool_use_id": "t2", "message": ["content": [["type": "tool_use", "id": "r1", "name": "Read",
+                     "input": ["file_path": "/tmp/a.swift"]]]]])
+        let tree = SubagentTracker.flattened(boss.subagents)
+        check("sous-agents : arbre session → Task → Agent", tree.map(\.agent.id) == ["t1", "t2"] && tree.map(\.depth) == [0, 1]
+              && boss.subagents.first?.type == "Explore" && boss.entries.contains { $0.parent == "t2" && $0.tool == "Read" })
+        boss.apply(["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "t2", "content": "ok"]]]])
+        check("sous-agents : le résultat termine la branche", boss.subagents.first { $0.id == "t2" }?.state == .done
+              && boss.subagents.first { $0.id == "t1" }?.state == .running)
+        let scanned = SubagentTracker.scan(transcript: [
+            ["type": "assistant", "message": ["content": [["type": "tool_use", "id": "x1", "name": "Task", "input": ["description": "Explorer"]]]]],
+            ["type": "assistant", "isSidechain": true, "message": ["content": [["type": "tool_use", "id": "x2", "name": "Grep", "input": [:]]]]],
+            ["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "x1", "content": "fini", "is_error": true]]]],
+        ])
+        check("sous-agents : relus dans un transcript", scanned.count == 1 && scanned[0].state == .failed && scanned[0].parent == nil)
         let named = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Premiers mots")
         named.apply(["type": "system", "subtype": "session_title_changed", "title": "Nom de Claude Code"])
         named.suggestTitle("Titre de haiku")

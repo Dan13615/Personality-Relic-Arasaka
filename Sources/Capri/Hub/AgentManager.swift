@@ -152,7 +152,7 @@ final class AgentManager: ObservableObject {
     }
 
     /// Les lignes d'un transcript (la fin : 3 Mo au plus, sans la ligne coupée).
-    static func readTranscript(_ url: URL) -> [[String: Any]] {
+    nonisolated static func readTranscript(_ url: URL) -> [[String: Any]] {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
@@ -180,7 +180,7 @@ final class AgentManager: ObservableObject {
 
     /// Le transcript d'une session : ~/.claude/projects/<dossier encodé>/<session>.jsonl.
     /// On le cherche par son nom (l'encodage du dossier est interne à Claude Code).
-    static func transcriptURL(sessionID: String) -> URL? {
+    nonisolated static func transcriptURL(sessionID: String) -> URL? {
         let projects = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
         let folders = (try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
         return folders.map { $0.appendingPathComponent(sessionID + ".jsonl") }
@@ -367,8 +367,43 @@ final class AgentManager: ObservableObject {
             result.append(external)
         }
         if result != externals { externals = result }
+        refreshExternalSubagents(result)
         for session in result { if let viewer = viewers[session.sessionID] { update(viewer, from: session) } }
         schedule(every: result.isEmpty ? 15 : 3)
+    }
+
+    // MARK: Sous-agents des sessions externes (pour l'arbre du radar)
+
+    /// Les sous-agents de chaque session externe, lus dans son transcript.
+    @Published private(set) var externalSubagents: [String: [AgentSubagent]] = [:]
+    /// Taille du transcript lors de la dernière lecture : on ne relit que s'il a grandi.
+    private var subagentScanSizes: [String: UInt64] = [:]
+
+    /// Relit (en arrière-plan) les transcripts qui ont changé depuis la dernière fois.
+    private func refreshExternalSubagents(_ sessions: [ExternalSession]) {
+        let known = subagentScanSizes
+        let ids = sessions.map(\.sessionID)
+        Task.detached(priority: .utility) {
+            var scanned: [String: (size: UInt64, list: [AgentSubagent])] = [:]
+            for id in ids {
+                guard let url = Self.transcriptURL(sessionID: id),
+                      let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? UInt64,
+                      known[id] != size else { continue }
+                scanned[id] = (size, SubagentTracker.scan(transcript: Self.readTranscript(url)))
+            }
+            let results = scanned   // une copie figée : on la passe au fil principal sans partage
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                let alive = Set(ids)
+                var lists = self.externalSubagents.filter { alive.contains($0.key) }
+                self.subagentScanSizes = self.subagentScanSizes.filter { alive.contains($0.key) }
+                for (id, result) in results {
+                    lists[id] = result.list
+                    self.subagentScanSizes[id] = result.size
+                }
+                if lists != self.externalSubagents { self.externalSubagents = lists }
+            }
+        }
     }
 
     /// Un hook est arrivé pour une session externe : on rafraîchit tout de suite, et un Stop allume le vert.

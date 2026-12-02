@@ -112,6 +112,8 @@ final class AgentRunner: ObservableObject, Identifiable {
     var isExternal: Bool { hostLabel != nil }
     @Published private(set) var entries: [AgentEntry] = []
     @Published private(set) var tasks: [AgentTask] = []
+    /// Les sous-agents lancés par cette session (outil Task/Agent), voir Subagents.swift.
+    @Published private(set) var subagents: [AgentSubagent] = []
     @Published private(set) var sessionID: String?
     /// Le dossier où il travaille vraiment (le worktree, si « Nouveau worktree »).
     @Published private(set) var workingDirectory: String
@@ -323,6 +325,11 @@ final class AgentRunner: ObservableObject, Identifiable {
 
     /// Le cœur : un événement → les changements visibles (journal, lumière, tâches, titre…).
     private func handle(_ event: AgentStreamEvent) {
+        // L'arbre des sous-agents (on ne réécrit la liste que si elle change : chaque écriture
+        // d'une propriété @Published redessine l'interface).
+        var updated = subagents
+        SubagentTracker.apply(event, to: &updated)
+        if updated != subagents { subagents = updated }
         switch event {
         case .started(let cwd):
             workingDirectory = cwd
