@@ -58,6 +58,8 @@ struct CapriSettings: Codable {
     var radarScreen: String = ""
     /// Les agents du radar parlent avec la personnalité de Capri (Persona/capri.md).
     var agentPersona: Bool = true
+    /// Le raccourci « texte sélectionné → Explique / Traduis / Corrige » ("" = aucun), voir SelectionAssist.swift.
+    var selectionShortcut: String = "ctrl-opt-e"
     /// Le panneau des discussions agrandi (presque tout l'écran) plutôt qu'au quart droit.
     var sidePanelExpanded: Bool = false
 
@@ -94,6 +96,7 @@ struct CapriSettings: Codable {
         radarScreen = try c.decodeIfPresent(String.self, forKey: .radarScreen) ?? d.radarScreen
         agentPersona = try c.decodeIfPresent(Bool.self, forKey: .agentPersona) ?? d.agentPersona
         sidePanelExpanded = try c.decodeIfPresent(Bool.self, forKey: .sidePanelExpanded) ?? d.sidePanelExpanded
+        selectionShortcut = try c.decodeIfPresent(String.self, forKey: .selectionShortcut) ?? d.selectionShortcut
     }
 
     // MARK: Fichiers

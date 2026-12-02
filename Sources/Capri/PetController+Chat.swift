@@ -36,6 +36,7 @@ extension PetController {
         claudeBrain.isToolRunning = { [weak self] in (self?.registry.activeCalls ?? 0) > 0 }
         chat.onClose = { [weak self] in self?.machine.chatClosed() }
         hotKey = HotKey { [weak self] in self?.toggleChat() }
+        installSelectionShortcut()
         refreshOllama()
         refreshClaudeModels()
     }
@@ -182,5 +183,46 @@ extension PetController {
         } else {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    // MARK: Texte sélectionné → Explique / Traduis / Corrige
+
+    /// (Ré)installe le raccourci choisi dans les Réglages. Faux si macOS le refuse (déjà pris).
+    @discardableResult
+    func installSelectionShortcut() -> Bool {
+        selectionHotKey?.unregister()
+        selectionHotKey = nil
+        let choice = SelectionShortcut(rawValue: settings.selectionShortcut) ?? .none
+        guard let keyCode = choice.keyCode else { return true }
+        let key = HotKey(keyCode: keyCode, modifiers: controlKey | optionKey, name: choice.label) { [weak self] in
+            Task { @MainActor in await self?.assistSelection() }
+        }
+        selectionHotKey = key
+        return key.isRegistered
+    }
+
+    func setSelectionShortcut(_ raw: String) {
+        settings.selectionShortcut = raw
+        settings.save()
+        installSelectionShortcut()
+    }
+
+    /// Le raccourci a été pressé : on lit la sélection (maintenant seulement), puis la bulle propose les actions.
+    func assistSelection() async {
+        guard let text = await SelectionAssist.readSelection()?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            if !chat.isOpen { toggleChat() }
+            chat.model.appendNotice("✂︎ Aucun texte sélectionné (ou Capri n'a pas l'autorisation d'Accessibilité, voir Réglages → Autorisations).", buttons: [])
+            return
+        }
+        if !chat.isOpen { toggleChat() }
+        let preview = text.count > 280 ? String(text.prefix(280)) + "…" : text
+        let buttons = SelectionAssist.actions.enumerated().map { index, action in
+            ChatButton(title: action.title, isPrimary: index == 0) { [weak self] in
+                guard let self else { return }
+                self.chat.model.input = SelectionAssist.prompt(instruction: action.instruction, text: text)
+                self.chat.model.send()
+            }
+        }
+        chat.model.appendNotice("✂︎ Texte sélectionné :\n« \(preview) »", buttons: buttons)
     }
 }

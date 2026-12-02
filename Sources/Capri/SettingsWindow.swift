@@ -552,6 +552,16 @@ private struct CapriSettingsPage: View {
             Toggle("Suivre mes sessions Claude (alertes de VS Code, terminal…)",
                    isOn: Binding(get: { settings.claudeHooks }, set: { _ in model.act { $0.toggleClaudeHooks() } }))
 
+            SectionTitle("Texte sélectionné")
+            Picker("Raccourci (Explique / Traduis / Corrige)", selection: Binding(
+                get: { settings.selectionShortcut }, set: { raw in model.act { $0.setSelectionShortcut(raw) } })) {
+                ForEach(SelectionShortcut.allCases) { Text($0.label).tag($0.rawValue) }
+            }
+            .frame(maxWidth: 420)
+            if !settings.selectionShortcut.isEmpty, controller.selectionHotKey?.isRegistered == false {
+                Text("⚠ Ce raccourci est déjà pris par une autre app : choisis-en un autre.").font(.caption).foregroundStyle(Theme.amber)
+            }
+
             SectionTitle("Mémoire")
             MemoryEditor()
 

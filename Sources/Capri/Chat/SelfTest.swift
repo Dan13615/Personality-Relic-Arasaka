@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 
 /// Mode test caché, sans interface :
@@ -339,6 +340,10 @@ enum DevSelfTest {
               && Memory.promptBlock(from: FileManager.default.temporaryDirectory.appendingPathComponent("absent.md")).isEmpty)
         check("mémoire : hors du dépôt git", !Memory.fileURL.path.contains("/Project/"))
         try? FileManager.default.removeItem(at: memoryFile)
+        // Texte sélectionné : trois actions, le texte suit la consigne ; raccourcis sans ⌃⌥C ni ⌃⌥V (déjà à Capri).
+        check("sélection : Explique / Traduis / Corrige", SelectionAssist.actions.map(\.title) == ["Explique", "Traduis", "Corrige"]
+              && SelectionAssist.prompt(instruction: "Explique", text: "abc") == "Explique :\n\nabc")
+        check("sélection : raccourcis distincts de ceux de Capri", !SelectionShortcut.allCases.contains { [kVK_ANSI_C, kVK_ANSI_V].contains($0.keyCode ?? -1) })
         print("\n\(passed) réussis, \(failed) échoués")
         exit(failed == 0 ? 0 : 1)
     }

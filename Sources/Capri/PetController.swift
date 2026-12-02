@@ -47,6 +47,8 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     var hotKey: HotKey?
     /// Le raccourci « maintenir pour parler » (voir PetController+Chat.swift).
     var talkHotKey: HotKey?
+    /// Le raccourci « texte sélectionné » (voir Chat/SelectionAssist.swift).
+    var selectionHotKey: HotKey?
 
     // MARK: Pouvoirs (étape 3)
     let registry = ToolRegistry()
