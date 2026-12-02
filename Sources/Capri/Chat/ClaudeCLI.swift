@@ -82,27 +82,23 @@ final class ClaudeCLI: @unchecked Sendable {
     func find(settings: CapriSettings) async -> Found? {
         if let override = Self.override(settings) {
             // La version du chemin imposé : demandée une fois, en arrière-plan.
-            lock.lock()
-            let known = versions[override.path]
-            lock.unlock()
-            if let known { return Found(url: override, version: known) }
+            // (Swift interdit `lock()` directement dans une fonction `async` : un `await` entre
+            // lock et unlock pourrait reprendre sur un autre fil. On passe par `withLock`, qui
+            // garde le verrou seulement le temps d'un petit bloc sans `await`.)
+            if let known = lock.withLock({ versions[override.path] }) { return Found(url: override, version: known) }
             let version = await Task.detached { Self.version(of: override) ?? "?" }.value
-            lock.lock()
-            versions[override.path] = version
-            lock.unlock()
+            lock.withLock { versions[override.path] = version }
             return Found(url: override, version: version)
         }
         startSearch()   // au cas où personne ne l'aurait lancée (autotests, mode ligne de commande)
         return await withCheckedContinuation { continuation in
-            lock.lock()
-            if finished {
-                let result = newest
-                lock.unlock()
-                continuation.resume(returning: result)
-            } else {
+            // Soit c'est déjà fini (on répond tout de suite), soit on se met dans la file d'attente.
+            let ready: Found?? = lock.withLock {
+                if finished { return .some(newest) }
                 waiters.append(continuation)
-                lock.unlock()
+                return .none
             }
+            if case .some(let result) = ready { continuation.resume(returning: result) }
         }
     }
 
