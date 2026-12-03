@@ -429,11 +429,11 @@ enum HubSelfTest {
         let macVisible = CGRect(x: 0, y: 70, width: 1800, height: 1060)      // MacBook 1800×1169 : barre des menus 39, Dock 70
         let macBig = SidePanelController.expandedFrame(for: macVisible)
         check("panneau agrandi MacBook : marges de 32, sous le bandeau", macBig == CGRect(x: 32, y: 102, width: 1736, height: 950)
-              && macBig.maxY <= macVisible.maxY - SidePanelController.capsuleHeight)
+              && macBig.maxY <= macVisible.maxY - EdgePanel.capsuleHeight)
         let m27Visible = CGRect(x: -372, y: 1169, width: 2560, height: 1415)  // M27 2560×1440 au-dessus : barre des menus 25
         let m27Big = SidePanelController.expandedFrame(for: m27Visible)
         check("panneau agrandi M27 : marges de 32, sous le bandeau", m27Big == CGRect(x: -340, y: 1201, width: 2496, height: 1305)
-              && m27Big.maxY <= m27Visible.maxY - SidePanelController.capsuleHeight)
+              && m27Big.maxY <= m27Visible.maxY - EdgePanel.capsuleHeight)
         check("panneau agrandi : jamais moins de 24 de marge", SidePanelController.expandedFrame(for: CGRect(x: 0, y: 0, width: 200, height: 200)).minX == 24)
         check("panneau droit : au moins 360 de large", SidePanelController.frame(for: CGRect(x: 0, y: 0, width: 1200, height: 800)).width == 360)
         let screens = NSScreen.screens
