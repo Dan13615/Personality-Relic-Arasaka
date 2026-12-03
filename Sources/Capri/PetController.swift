@@ -179,6 +179,12 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
         if projectsPanel.isVisible { projectsPanel.model.refresh() }
     }
 
+    func setAllCIAlerts(_ on: Bool, repo: String) {
+        settings.ciAllAlertsRepos.removeAll { $0 == repo }
+        if on { settings.ciAllAlertsRepos.append(repo) }
+        settings.save()
+    }
+
     func setDevPowers(_ on: Bool) {
         settings.devPowers = on
         settings.save()

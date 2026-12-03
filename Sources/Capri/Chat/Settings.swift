@@ -75,6 +75,8 @@ struct CapriSettings: Codable {
     var projectsRoot: String = "~/Project"
     /// Où Capri crée les nouveaux workspaces (.code-workspace) des projets.
     var workspacesDirectory: String = "~/Project/Workspaces"
+    /// Les dépôts (chemins) pour lesquels tu veux TOUTES les alertes CI (sinon : seulement ce qui te concerne).
+    var ciAllAlertsRepos: [String] = []
     /// Le raccourci « texte sélectionné → Explique / Traduis / Corrige » ("" = aucun), voir SelectionAssist.swift.
     var selectionShortcut: String = "ctrl-opt-e"
     /// Le panneau des discussions agrandi (presque tout l'écran) plutôt qu'au quart droit.
@@ -122,6 +124,7 @@ struct CapriSettings: Codable {
         nightEnd = try c.decodeIfPresent(Int.self, forKey: .nightEnd) ?? d.nightEnd
         projectsRoot = try c.decodeIfPresent(String.self, forKey: .projectsRoot) ?? d.projectsRoot
         workspacesDirectory = try c.decodeIfPresent(String.self, forKey: .workspacesDirectory) ?? d.workspacesDirectory
+        ciAllAlertsRepos = try c.decodeIfPresent([String].self, forKey: .ciAllAlertsRepos) ?? d.ciAllAlertsRepos
         selectionShortcut = try c.decodeIfPresent(String.self, forKey: .selectionShortcut) ?? d.selectionShortcut
     }
 

@@ -584,6 +584,16 @@ private struct CapriSettingsPage: View {
             Text("Le panneau Projets (⌃⌥P, ou le bouton du HUB) cherche tes dépôts git et tes .code-workspace dans le dossier des projets.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 
+            SectionTitle("Alertes CI")
+            Text("Par défaut, une alerte « CI cassée » n'arrive que pour ce qui te concerne : tes PR (auteur, assigné, revue demandée), les PR liées à tes tickets, tes branches (dernier commit de toi, ou ouvertes en local). Coche un dépôt pour recevoir toutes ses alertes.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            let ciRepos = Array(Set(controller.hub.mainRepoPaths + settings.ciAllAlertsRepos)).sorted()
+            if ciRepos.isEmpty { Text("Aucun dépôt ouvert dans VS Code pour l'instant.").font(.caption).foregroundStyle(.secondary) }
+            ForEach(ciRepos, id: \.self) { path in
+                Toggle("Toutes les alertes CI · \((path as NSString).lastPathComponent)", isOn: Binding(
+                    get: { settings.ciAllAlertsRepos.contains(path) }, set: { on in model.act { $0.setAllCIAlerts(on, repo: path) } }))
+            }
+
             SectionTitle("Texte sélectionné")
             Picker("Raccourci (Explique / Traduis / Corrige)", selection: Binding(
                 get: { settings.selectionShortcut }, set: { raw in model.act { $0.setSelectionShortcut(raw) } })) {

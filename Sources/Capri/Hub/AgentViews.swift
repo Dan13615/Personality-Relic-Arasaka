@@ -265,6 +265,12 @@ struct AgentProgressView: View {
         }
     }
 
+    /// Le journal qui défile. Règles (voir JournalScroll) :
+    /// - à l'ouverture, on arrive en BAS (les derniers messages) ;
+    /// - en revenant sur un onglet, on retrouve l'endroit où on lisait ;
+    /// - pendant que l'agent écrit, on suit le bas seulement si on y était déjà.
+    /// (Bug du 3 décembre : une ScrollView commence par défaut en HAUT, et la vue est recréée à
+    /// chaque ouverture d'onglet ; on ne descendait qu'à l'arrivée d'un nouveau message.)
     private var scrollingJournal: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -276,12 +282,31 @@ struct AgentProgressView: View {
                     if agent.light == .working {
                         TypingIndicator().id("typing")
                     }
+                    Color.clear.frame(height: 1).id(JournalScroll.bottomID)
                 }
+                .scrollTargetLayout()
                 .padding(12)
                 .column(wide)
             }
+            // Le premier affichage part du bas (avant même qu'on ne demande quoi que ce soit).
+            .defaultScrollAnchor(agent.scrollMemory.pinnedToBottom ? .bottom : .top)
+            .scrollPosition(id: Binding(get: { agent.scrollMemory.topID }, set: { agent.scrollMemory.topID = $0 }), anchor: .top)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                JournalScroll.isAtBottom(offset: geometry.contentOffset.y, visible: geometry.containerSize.height,
+                                         content: geometry.contentSize.height)
+            } action: { _, atBottom in
+                agent.scrollMemory.pinnedToBottom = atBottom
+            }
+            .onAppear {
+                // L'historique se charge parfois juste après (transcript, session restaurée) : on
+                // vise la bonne place maintenant ET un instant plus tard.
+                let target = JournalScroll.initialTarget(memory: agent.scrollMemory)
+                proxy.scrollTo(target.id, anchor: target.anchor)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { proxy.scrollTo(target.id, anchor: target.anchor) }
+            }
             .onChange(of: agent.entries.count) { _, _ in
-                withAnimation { proxy.scrollTo(agent.light == .working ? "typing" : agent.entries.last?.id, anchor: .bottom) }
+                guard agent.scrollMemory.pinnedToBottom else { return }   // il lit plus haut : on ne le ramène pas
+                withAnimation { proxy.scrollTo(JournalScroll.bottomID, anchor: .bottom) }
             }
         }
     }
@@ -668,5 +693,28 @@ extension View {
     /// lignes restent lisibles ; à droite (panneau étroit), rien ne change.
     @ViewBuilder func column(_ wide: Bool) -> some View {
         if wide { frame(maxWidth: 980).frame(maxWidth: .infinity) } else { self }
+    }
+}
+
+/// La position de lecture d'un journal d'agent (règles testées dans le hub-selftest).
+enum JournalScroll {
+    static let bottomID = "journal-bottom"
+
+    struct Memory: Equatable {
+        /// Vrai tant qu'on est en bas : les nouveaux messages font alors défiler.
+        var pinnedToBottom = true
+        /// L'entrée en haut de l'écran, pour revenir au même endroit.
+        var topID: String?
+    }
+
+    /// « En bas » à 40 points près (la dernière ligne peut grandir pendant qu'il écrit).
+    static func isAtBottom(offset: CGFloat, visible: CGFloat, content: CGFloat) -> Bool {
+        content <= visible || offset + visible >= content - 40
+    }
+
+    /// Où aller à l'ouverture : en bas si on y était (ou première ouverture), sinon là où on lisait.
+    static func initialTarget(memory: Memory) -> (id: String, anchor: UnitPoint) {
+        if !memory.pinnedToBottom, let top = memory.topID { return (top, .top) }
+        return (bottomID, .bottom)
     }
 }

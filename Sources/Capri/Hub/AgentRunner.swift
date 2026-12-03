@@ -150,6 +150,8 @@ final class AgentRunner: ObservableObject, Identifiable {
     private var pendingRequests: [String: (requestID: String, input: [String: Any], suggestions: [[String: Any]])] = [:]
     /// Le mode d'autorisation en cours (modifiable pendant la session, comme Maj+Tab dans l'extension).
     @Published private(set) var mode: String
+    /// Où on en était dans le journal (gardé quand on change d'onglet), voir JournalScroll.
+    var scrollMemory = JournalScroll.Memory()
     /// Les autres dépôts d'un projet (--add-dir), et le workspace du projet (voir Projects.swift).
     var extraDirectories: [String] = []
     var projectFile: String?

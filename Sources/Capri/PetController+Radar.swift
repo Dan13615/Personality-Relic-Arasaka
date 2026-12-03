@@ -65,7 +65,8 @@ extension PetController {
         radar.onOpenAgent = { [weak self] agent in self?.openProgress(agent) }
         radar.onCleanWorktrees = { [weak self] in self?.cleanWorktrees() }
         setUpProjects()
-        // CI cassée sur une branche : une alerte (avec « Ouvrir » la page GitHub).
+        radar.ci.allAlertsRepos = { [weak self] in Set(self?.settings.ciAllAlertsRepos ?? []) }
+        // CI cassée sur une branche qui te concerne : une alerte (avec « Ouvrir » la page GitHub).
         radar.ci.onBroken = { [weak self] repo, branch, url in
             guard let self else { return }
             let open = url.flatMap(URL.init(string:)).map { link in

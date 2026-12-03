@@ -298,6 +298,29 @@ enum HubSelfTest {
               EdgePanel.frame(for: CGRect(x: 0, y: 0, width: 1800, height: 1130), edge: .left) == CGRect(x: 0, y: 0, width: 450, height: 1130)
               && EdgePanel.frame(for: CGRect(x: 0, y: 0, width: 1800, height: 1130), edge: .right).width == 450)
         try? fm.removeItem(atPath: projRoot)
+        // Alertes CI : seulement ce qui te concerne (les badges, eux, restent pour tout).
+        let otherPR: [String: Any] = ["author": ["login": "quelquun"], "assignees": [["login": "autre"]], "reviewRequests": [],
+                                      "closingIssuesReferences": [["number": 12]]]
+        check("CI : PR d'un autre, sans lien → pas pour moi", !CIWatcher.isMine(pr: otherPR, login: "Dan13615", myIssues: [3]))
+        check("CI : PR liée à mon ticket → pour moi", CIWatcher.isMine(pr: otherPR, login: "Dan13615", myIssues: [12]))
+        check("CI : auteur, assigné ou relecteur → pour moi",
+              CIWatcher.isMine(pr: ["author": ["login": "Dan13615"]], login: "Dan13615", myIssues: [])
+              && CIWatcher.isMine(pr: ["assignees": [["login": "Dan13615"]]], login: "Dan13615", myIssues: [])
+              && CIWatcher.isMine(pr: ["reviewRequests": [["login": "Dan13615"]]], login: "Dan13615", myIssues: [])
+              && !CIWatcher.isMine(pr: ["author": ["login": "Dan13615"]], login: "", myIssues: []))
+        check("CI : mes branches = dernier commit de mon e-mail", CIWatcher.branchesByAuthor(
+            "main <autre@ex.fr>\nfeat/radar <Moi@Ex.fr>\nHEAD <moi@ex.fr>\n", email: "moi@ex.fr") == ["feat/radar"])
+        let quiet = BranchCI(state: .failure, prNumber: 4, url: nil, mine: false)
+        check("CI : alerte seulement si à moi, en local ou dépôt coché", !CIWatcher.shouldAlert(quiet, isLocal: false, repoChosen: false)
+              && CIWatcher.shouldAlert(quiet, isLocal: true, repoChosen: false) && CIWatcher.shouldAlert(quiet, isLocal: false, repoChosen: true)
+              && CIWatcher.shouldAlert(BranchCI(state: .failure, mine: true), isLocal: false, repoChosen: false))
+        // Défilement : à l'ouverture en bas ; position retrouvée si on lisait plus haut.
+        check("journal : première ouverture → en bas", JournalScroll.initialTarget(memory: JournalScroll.Memory()).id == JournalScroll.bottomID)
+        check("journal : on lisait plus haut → même endroit", JournalScroll.initialTarget(
+            memory: JournalScroll.Memory(pinnedToBottom: false, topID: "e42")).id == "e42")
+        check("journal : « en bas » à 40 points près, contenu court = en bas",
+              JournalScroll.isAtBottom(offset: 960, visible: 600, content: 1590) && !JournalScroll.isAtBottom(offset: 200, visible: 600, content: 1590)
+              && JournalScroll.isAtBottom(offset: 0, visible: 600, content: 300))
         let named = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Premiers mots")
         named.apply(["type": "system", "subtype": "session_title_changed", "title": "Nom de Claude Code"])
         named.suggestTitle("Titre de haiku")
