@@ -150,6 +150,9 @@ final class AgentRunner: ObservableObject, Identifiable {
     private var pendingRequests: [String: (requestID: String, input: [String: Any], suggestions: [[String: Any]])] = [:]
     /// Le mode d'autorisation en cours (modifiable pendant la session, comme Maj+Tab dans l'extension).
     @Published private(set) var mode: String
+    /// Les autres dépôts d'un projet (--add-dir), et le workspace du projet (voir Projects.swift).
+    var extraDirectories: [String] = []
+    var projectFile: String?
     /// La personnalité de Capri dans cette session (menu « Personnalité de Capri dans les sessions »).
     var usePersona = true
     private var toolNames: [String: String] = [:]          // tool_use_id → nom
@@ -189,7 +192,8 @@ final class AgentRunner: ObservableObject, Identifiable {
                     let worktree = self.options.newWorktree ? Self.worktreeName(for: self.title) : nil
                     self.launch(executable: executable, arguments: Self.arguments(options: self.options, title: self.title, context: context,
                                                                                   mcpConfig: mcpConfig, worktreeName: worktree,
-                                                                                  resume: forkFrom, fork: forkFrom != nil))
+                                                                                  resume: forkFrom, fork: forkFrom != nil,
+                                                                                  addDirs: self.extraDirectories))
                     self.write(prompt)
                 }
             }
@@ -205,7 +209,8 @@ final class AgentRunner: ObservableObject, Identifiable {
             var current = options
             current.mode = mode
             launch(executable: executable, arguments: Self.arguments(options: current, title: title, context: context,
-                                                                     mcpConfig: mcpConfig, worktreeName: nil, resume: sessionID),
+                                                                     mcpConfig: mcpConfig, worktreeName: nil, resume: sessionID,
+                                                                     addDirs: extraDirectories),
                    directory: workingDirectory)
         }
         write(prompt)
@@ -515,6 +520,8 @@ final class AgentRunner: ObservableObject, Identifiable {
         let options = AgentOptions(model: saved.model, effort: saved.effort, mode: saved.mode, newWorktree: saved.newWorktree)
         let agent = AgentRunner(folder: saved.folder, repo: Git.info(for: saved.folder), options: options, title: saved.title)
         agent.usePersona = saved.persona
+        agent.extraDirectories = saved.extraDirectories ?? []
+        agent.projectFile = saved.projectFile
         agent.sessionID = saved.sessionID
         agent.workingDirectory = saved.workingDirectory
         agent.startedAt = saved.createdAt
@@ -538,7 +545,8 @@ final class AgentRunner: ObservableObject, Identifiable {
         return SavedAgent(sessionID: sessionID, folder: folder, workingDirectory: workingDirectory, title: title,
                           model: options.model, effort: options.effort, mode: mode, persona: usePersona,
                           newWorktree: options.newWorktree, createdAt: startedAt, lastActivity: lastActivity,
-                          state: light.stored, tabOpen: tabOpen, selected: selected, hostDirectory: hostDirectory)
+                          state: light.stored, tabOpen: tabOpen, selected: selected, hostDirectory: hostDirectory,
+                          extraDirectories: extraDirectories.isEmpty ? nil : extraDirectories, projectFile: projectFile)
     }
 
     private func append(_ entry: AgentEntry) {

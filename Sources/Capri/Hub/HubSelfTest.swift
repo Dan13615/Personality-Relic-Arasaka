@@ -236,6 +236,68 @@ enum HubSelfTest {
         check("autre Space dès le démarrage : projets retrouvés par les verrous IDE", fresh.first?.folders == ["/p/ped", "/p/SHREK"])
         check("VS Code sans aucune fenêtre : rien d'inventé", WindowWatcher.withOffscreen(found: [], running: [7], offscreen: [:],
                                                                                       remembered: [7: [seen]], locks: []).isEmpty)
+        // Projets = workspaces VS Code : lecture souple, écriture qui garde les autres champs, chemins relatifs.
+        let projRoot = FileManager.default.temporaryDirectory.appendingPathComponent("capri-projets-\(UUID().uuidString)").path
+        let fm = FileManager.default
+        for dir in ["alpha/.git", "groupe/beta/.git", "node_modules/cache/.git", "alpha/interne/.git", "alpha/src/profond/.git", "Workspaces"] {
+            try? fm.createDirectory(atPath: projRoot + "/" + dir, withIntermediateDirectories: true)
+        }
+        let foundRepos = ProjectStore.repositories(root: projRoot)
+        check("projets : dépôts trouvés, node_modules ignoré, dépôt rangé dans un dépôt (1 niveau) mais pas plus bas",
+              foundRepos == [projRoot + "/alpha", projRoot + "/alpha/interne", projRoot + "/groupe/beta"])
+        let loose = ProjectStore.parseLoose("""
+        {
+          // un commentaire
+          "folders": [ { "path": "alpha", }, { "path": "groupe/beta" }, ],
+          /* bloc */ "settings": { "editor.tabSize": 2, "url": "http://x//y", },
+          "extensions": { "recommendations": ["a.b"] },
+        }
+        """)
+        check("workspace : commentaires et virgules finales tolérés, « // » dans une chaîne gardé",
+              (loose?["folders"] as? [[String: Any]])?.count == 2 && ((loose?["settings"] as? [String: Any])?["url"] as? String) == "http://x//y")
+        let existing = URL(fileURLWithPath: projRoot + "/Ancien.code-workspace")
+        try? """
+        { "folders": [ { "path": "alpha" } ], "settings": { "editor.tabSize": 2, }, "extensions": { "recommendations": ["a.b"] }, }
+        """.write(to: existing, atomically: true, encoding: .utf8)
+        let ancien = ProjectStore.read(existing)
+        check("workspace : chemins relatifs au fichier", ancien?.folders == [projRoot + "/alpha"])
+        if let ancien, let updated = try? ProjectStore.update(ancien, folders: [projRoot + "/alpha", projRoot + "/groupe/beta"]) {
+            let reread = ProjectStore.parseLoose((try? String(contentsOf: existing, encoding: .utf8)) ?? "")
+            check("workspace modifié : dossiers changés, settings et extensions gardés", updated.folders.count == 2
+                  && (reread?["settings"] as? [String: Any])?["editor.tabSize"] as? Int == 2
+                  && (reread?["extensions"] as? [String: Any]) != nil
+                  && ProjectStore.read(existing)?.folders == [projRoot + "/alpha", projRoot + "/groupe/beta"])
+        }
+        let created = try? ProjectStore.create(name: "Mon projet", folders: [projRoot + "/alpha"], in: projRoot + "/Workspaces")
+        let createdText = created.flatMap { try? String(contentsOf: $0.file, encoding: .utf8) } ?? ""
+        check("nouveau projet : dans Workspaces/, chemin relatif « ../alpha »", createdText.contains("\"../alpha\"")
+              && ProjectStore.read(created?.file ?? existing)?.folders == [projRoot + "/alpha"])
+        check("nouveau projet : jamais d'écrasement", (try? ProjectStore.create(name: "Mon projet", folders: [], in: projRoot + "/Workspaces")) == nil)
+        check("projets : workspaces du dossier et de Workspaces/", ProjectStore.load(root: projRoot, workspaces: projRoot + "/Workspaces").map(\.name) == ["Ancien", "Mon projet"])
+        if let created, let renamed = try? ProjectStore.rename(created, to: "Renommé") {
+            check("projet renommé : même dossiers", ProjectStore.read(renamed.file)?.folders == [projRoot + "/alpha"] && !fm.fileExists(atPath: created.file.path))
+        }
+        // Discussion d'un projet : cwd = dépôt principal, les autres en --add-dir.
+        let twoRepos = CapriProject(file: existing, folders: [projRoot + "/alpha", projRoot + "/groupe/beta"])
+        check("discussion de projet : cwd = principal (1er par défaut), autres en --add-dir",
+              twoRepos.workingDirectory(main: nil) == projRoot + "/alpha" && twoRepos.extraDirectories(main: nil) == [projRoot + "/groupe/beta"]
+              && twoRepos.workingDirectory(main: projRoot + "/groupe/beta") == projRoot + "/groupe/beta"
+              && twoRepos.extraDirectories(main: projRoot + "/groupe/beta") == [projRoot + "/alpha"])
+        let addDirArgs = AgentRunner.arguments(options: AgentOptions(), title: "T", context: "C", worktreeName: nil, resume: nil, addDirs: ["/p/b", "/p/c"])
+        check("arguments : un --add-dir par dépôt", addDirArgs.indices.filter { addDirArgs[$0] == "--add-dir" }.map { addDirArgs[$0 + 1] } == ["/p/b", "/p/c"])
+        // Le lien projet ↔ session survit à une relance (agents.json).
+        let linked = AgentRunner(folder: projRoot + "/alpha", repo: nil, options: AgentOptions(), title: "Lié")
+        linked.extraDirectories = [projRoot + "/groupe/beta"]
+        linked.projectFile = existing.path
+        linked.apply(["type": "system", "subtype": "init", "session_id": "s-proj", "cwd": projRoot + "/alpha"])
+        if let saved = linked.saved(tabOpen: false, selected: false) {
+            let back = AgentRunner.restored(saved, transcript: [])
+            check("projet ↔ session gardé après relance", back.projectFile == existing.path && back.extraDirectories == [projRoot + "/groupe/beta"])
+        }
+        check("panneaux : le gauche est collé à gauche, même taille que le droit",
+              EdgePanel.frame(for: CGRect(x: 0, y: 0, width: 1800, height: 1130), edge: .left) == CGRect(x: 0, y: 0, width: 450, height: 1130)
+              && EdgePanel.frame(for: CGRect(x: 0, y: 0, width: 1800, height: 1130), edge: .right).width == 450)
+        try? fm.removeItem(atPath: projRoot)
         let named = AgentRunner(folder: "/tmp", repo: nil, options: AgentOptions(), title: "Premiers mots")
         named.apply(["type": "system", "subtype": "session_title_changed", "title": "Nom de Claude Code"])
         named.suggestTitle("Titre de haiku")
@@ -674,6 +736,25 @@ enum HubSelfTest {
                  "options": [["label": "en_cours", "description": ""], ["label": "bloqué", "description": "attend un tiers"], ["label": "abandonné", "description": ""]]]]]]])
         cards.apply(["type": "control_request", "request_id": "p", "request": ["subtype": "can_use_tool", "tool_name": "ExitPlanMode",
             "input": ["plan": "## Plan\n1. Écrire `states.ts`\n2. Ajouter les **libellés** i18n\n3. Lancer les tests"]]])
+        // Le panneau des projets (à gauche), avec les vrais dépôts de ~/Project.
+        let projectsModel = ProjectsModel()
+        projectsModel.root = { "~/Project" }
+        let realRoot = project
+        let realRepos = ProjectStore.repositories(root: realRoot)
+        var realInfo: [String: GitRepoInfo] = [:]
+        let ped = ["dev-launcher/ped", "dev-launcher/SHREK", "dev-launcher/app-notary"].map { realRoot + "/" + $0 }
+        for path in Set(realRepos.prefix(40) + ped) { if let repo = Git.info(for: path) { realInfo[path] = repo } }
+        projectsModel.preview(projects: [CapriProject(file: URL(fileURLWithPath: realRoot + "/Workspaces/Projet PED.code-workspace"), folders: ped),
+                                         CapriProject(file: URL(fileURLWithPath: realRoot + "/Workspaces/Capri.code-workspace"), folders: [realRoot + "/Capri"])],
+                              repositories: realRepos, info: realInfo)
+        projectsModel.notice = "✓ Projet « Capri » créé : ~/Project/Workspaces/Capri.code-workspace"
+        png(ProjectsPanelView(model: projectsModel, agents: AgentManager { CapriSettings() }, hub: Hub(), ci: CIWatcher(),
+                              actions: { ProjectActions() }, rendering: true).frame(width: 450, height: 900), "projects.png")
+        projectsModel.startCreating()
+        projectsModel.editor?.toggle(realRoot + "/Capri")
+        projectsModel.editor?.name = "Mon projet"
+        png(ProjectsPanelView(model: projectsModel, agents: AgentManager { CapriSettings() }, hub: Hub(), ci: CIWatcher(),
+                              actions: { ProjectActions() }, rendering: true).frame(width: 450, height: 900), "projects-editor.png")
         png(AgentProgressView(agent: cards, onSend: { _, _ in }, onStop: {}, onClose: {}, onOpenVSCode: {}, onTerminal: {}, onRemove: {}, rendering: true)
             .frame(width: 460, height: 900).background(Theme.background), "cartes-question-plan.png")
         side.selected = SideTab.agent(resumed).id

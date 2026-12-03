@@ -21,6 +21,9 @@ struct SavedAgent: Codable, Equatable {
     var selected: Bool
     /// Le dossier du gardien si son `claude` tournait encore quand Capri s'est fermée (voir AgentHost.swift).
     var hostDirectory: String? = nil
+    /// Discussion d'un projet : ses autres dépôts (--add-dir) et le fichier .code-workspace.
+    var extraDirectories: [String]? = nil
+    var projectFile: String? = nil
 }
 
 /// ~/Library/Application Support/Capri/agents.json : écrit d'un coup (fichier temporaire puis

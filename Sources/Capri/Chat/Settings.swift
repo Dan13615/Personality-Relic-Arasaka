@@ -71,6 +71,10 @@ struct CapriSettings: Codable {
     /// La nuit, en minutes depuis minuit (23 h → 7 h par défaut).
     var nightStart: Int = 23 * 60
     var nightEnd: Int = 7 * 60
+    /// Le dossier de tes projets (le panneau Projets y cherche les dépôts git et les workspaces).
+    var projectsRoot: String = "~/Project"
+    /// Où Capri crée les nouveaux workspaces (.code-workspace) des projets.
+    var workspacesDirectory: String = "~/Project/Workspaces"
     /// Le raccourci « texte sélectionné → Explique / Traduis / Corrige » ("" = aucun), voir SelectionAssist.swift.
     var selectionShortcut: String = "ctrl-opt-e"
     /// Le panneau des discussions agrandi (presque tout l'écran) plutôt qu'au quart droit.
@@ -116,6 +120,8 @@ struct CapriSettings: Codable {
         dayRhythm = try c.decodeIfPresent(Bool.self, forKey: .dayRhythm) ?? d.dayRhythm
         nightStart = try c.decodeIfPresent(Int.self, forKey: .nightStart) ?? d.nightStart
         nightEnd = try c.decodeIfPresent(Int.self, forKey: .nightEnd) ?? d.nightEnd
+        projectsRoot = try c.decodeIfPresent(String.self, forKey: .projectsRoot) ?? d.projectsRoot
+        workspacesDirectory = try c.decodeIfPresent(String.self, forKey: .workspacesDirectory) ?? d.workspacesDirectory
         selectionShortcut = try c.decodeIfPresent(String.self, forKey: .selectionShortcut) ?? d.selectionShortcut
     }
 

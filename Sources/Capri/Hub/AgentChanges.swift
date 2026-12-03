@@ -14,13 +14,17 @@ import SwiftUI
 struct ChangedFile: Identifiable, Equatable {
     /// Le chemin relatif au dossier (comme l'affiche git).
     let path: String
+    /// Le dépôt où il se trouve (un projet peut en réunir plusieurs).
+    var repo = ""
     /// Le code de `git status --porcelain` : « M », « A », « D », « ?? », « R »…
     let status: String
     var added = 0
     var removed = 0
     /// Le diff, au format de DiffText (« + ligne », « - ligne »).
     var diff = ""
-    var id: String { path }
+    var id: String { repo + "|" + path }
+    /// Ce qu'on affiche : « ped/src/a.ts » quand le projet a plusieurs dépôts.
+    func label(multiRepo: Bool) -> String { multiRepo ? (repo as NSString).lastPathComponent + "/" + path : path }
     var isUntracked: Bool { status == "??" }
 
     var statusLabel: String {
@@ -36,7 +40,9 @@ struct ChangedFile: Identifiable, Equatable {
 
 @MainActor
 final class AgentChangesModel: ObservableObject {
-    let folder: String
+    /// Le dossier de travail, plus les autres dépôts d'un projet (--add-dir).
+    let folders: [String]
+    var folder: String { folders.first ?? "" }
     @Published private(set) var files: [ChangedFile] = []
     @Published private(set) var loading = false
     @Published private(set) var isRepository = true
@@ -44,40 +50,56 @@ final class AgentChangesModel: ObservableObject {
     /// Le résultat de la dernière action (« ✓ Commit 1a2b3c4 », ou l'erreur de git).
     @Published private(set) var notice: String?
 
-    init(folder: String, suggestedMessage: String) {
-        self.folder = folder
+    init(folders: [String], suggestedMessage: String) {
+        self.folders = folders
         self.message = suggestedMessage
     }
 
     func refresh() {
         guard !loading else { return }
         loading = true
-        let folder = self.folder
+        let folders = self.folders
         Task.detached(priority: .userInitiated) {
-            let result = Self.read(folder: folder)
+            let results = folders.map { Self.read(folder: $0) }
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.isRepository = result != nil
-                self.files = result ?? []
+                self.isRepository = results.contains { $0 != nil }
+                self.files = results.compactMap { $0 }.flatMap { $0 }
                 self.loading = false
             }
         }
     }
 
+    /// Un commit par dépôt qui a des changements (même message), avec TON identité git.
     func commit() {
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !files.isEmpty else { return }
-        run(["add", "-A"], then: ["commit", "-m", text], success: { output in
-            // « [main 1a2b3c4] message » → « ✓ Commit 1a2b3c4 »
-            let sha = output.split(separator: "]").first?.split(separator: " ").last.map(String.init) ?? ""
-            return "✓ Commit \(sha)"
-        })
+        let repos = Array(Set(files.map(\.repo))).sorted()
+        Task.detached(priority: .userInitiated) {
+            var notes: [String] = []
+            for repo in repos {
+                var result = Self.git(["add", "-A"], in: repo)
+                if result.ok { result = Self.git(["commit", "-m", text], in: repo) }
+                let name = (repo as NSString).lastPathComponent
+                if result.ok {
+                    let sha = result.output.split(separator: "]").first?.split(separator: " ").last.map(String.init) ?? ""
+                    notes.append(repos.count > 1 ? "\(name) \(sha)" : sha)
+                } else {
+                    notes.append("✗ \(name) : " + String(result.output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)))
+                }
+            }
+            let summary = notes.contains { $0.hasPrefix("✗") } ? notes.joined(separator: " · ") : "✓ Commit " + notes.joined(separator: ", ")
+            await MainActor.run { [weak self] in
+                self?.notice = summary
+                self?.refresh()
+            }
+        }
     }
 
     func discard(_ file: ChangedFile) {
         if file.isUntracked {
             // Un fichier nouveau : à la Corbeille (récupérable), jamais effacé pour de bon.
-            let url = URL(fileURLWithPath: folder).appendingPathComponent(file.path)
+            let url = URL(fileURLWithPath: file.repo).appendingPathComponent(file.path)
             do {
                 try FileManager.default.trashItem(at: url, resultingItemURL: nil)
                 notice = "🗑 \(file.path) mis à la Corbeille"
@@ -86,14 +108,13 @@ final class AgentChangesModel: ObservableObject {
             }
             refresh()
         } else {
-            run(["restore", "--source=HEAD", "--staged", "--worktree", "--", file.path], then: nil,
+            run(["restore", "--source=HEAD", "--staged", "--worktree", "--", file.path], in: file.repo, then: nil,
                 success: { _ in "↺ \(file.path) remis comme au dernier commit" })
         }
     }
 
     /// Lance une ou deux commandes git (en écriture) en arrière-plan, puis relit l'état.
-    private func run(_ first: [String], then second: [String]?, success: @escaping @Sendable (String) -> String) {
-        let folder = self.folder
+    private func run(_ first: [String], in folder: String, then second: [String]?, success: @escaping @Sendable (String) -> String) {
         Task.detached(priority: .userInitiated) {
             var result = Self.git(first, in: folder)
             if result.ok, let second { result = Self.git(second, in: folder) }
@@ -115,7 +136,7 @@ final class AgentChangesModel: ObservableObject {
             var path = String(line.dropFirst(3))
             if let arrow = path.range(of: " -> ") { path = String(path[arrow.upperBound...]) }   // renommé
             path = path.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-            var file = ChangedFile(path: path, status: code.trimmingCharacters(in: .whitespaces))
+            var file = ChangedFile(path: path, repo: folder, status: code.trimmingCharacters(in: .whitespaces))
             if file.isUntracked {
                 let url = URL(fileURLWithPath: folder).appendingPathComponent(path)
                 let text = (try? String(contentsOf: url, encoding: .utf8)) ?? "(fichier binaire ou illisible)"
@@ -189,7 +210,7 @@ struct AgentChangesView: View {
             }
         }
         .onAppear { model.refresh() }
-        .confirmationDialog("Annuler les changements de \(toDiscard?.path ?? "") ?", isPresented: Binding(
+        .confirmationDialog("Annuler les changements de \(toDiscard?.label(multiRepo: model.folders.count > 1) ?? "") ?", isPresented: Binding(
             get: { toDiscard != nil }, set: { if !$0 { toDiscard = nil } })) {
             Button(toDiscard?.isUntracked == true ? "Mettre à la Corbeille" : "Revenir au dernier commit", role: .destructive) {
                 if let file = toDiscard { model.discard(file) }
@@ -219,7 +240,7 @@ struct AgentChangesView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text(expanded.contains(file.id) ? "▾" : "▸").foregroundStyle(Theme.dim)
-                        Text(file.path).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.head)
+                        Text(file.label(multiRepo: model.folders.count > 1)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.head)
                         Text(file.statusLabel).font(Theme.mono(9)).foregroundStyle(file.isUntracked ? Theme.green : Theme.amber)
                         Text("+\(file.added)").foregroundStyle(Theme.green)
                         Text("−\(file.removed)").foregroundStyle(AgentLightView.color(.error))
@@ -276,7 +297,9 @@ struct ChangesHost: View {
     let rendering: Bool
 
     init(agent: AgentRunner, busy: Bool, rendering: Bool) {
-        _model = StateObject(wrappedValue: AgentChangesModel(folder: agent.workingDirectory, suggestedMessage: agent.title))
+        // Discussion d'un projet : les changements de TOUS ses dépôts.
+        _model = StateObject(wrappedValue: AgentChangesModel(folders: [agent.workingDirectory] + agent.extraDirectories,
+                                                             suggestedMessage: agent.title))
         self.busy = busy
         self.rendering = rendering
     }

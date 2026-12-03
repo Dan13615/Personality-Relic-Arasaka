@@ -105,6 +105,8 @@ final class RadarStripController {
     /// Clic sur une session externe : sa fenêtre VS Code devant.
     var onExternal: (ExternalSession) -> Void = { _ in }
     /// « Retirer du hub » une session de Capri.
+    /// Ouvrir / fermer le panneau des projets (à gauche).
+    var onProjects: () -> Void = {}
     /// « Ranger les worktrees » (voir WorktreeJanitor.swift).
     var onCleanWorktrees: () -> Void = {}
     var onRemoveAgent: (AgentRunner) -> Void = { _ in }
@@ -262,6 +264,7 @@ final class RadarStripController {
                                       log.notice("Encart : clic sur la session \(session.name, privacy: .public)")
                                       self?.onExternal(session)
                                   },
+                                  onProjects: { [weak self] in self?.onProjects() },
                                   onCleanWorktrees: { [weak self] in self?.onCleanWorktrees() },
                                   onRemoveAgent: { [weak self] agent in self?.onRemoveAgent(agent) },
                                   onSize: { [weak self] size in self?.contentSized(size) },
@@ -419,6 +422,7 @@ struct RadarStripView: View {
     var onLaunch: (GitRepoInfo) -> Void = { _ in }
     var onOpenAgent: (AgentRunner) -> Void = { _ in }
     var onExternal: (ExternalSession) -> Void = { _ in }
+    var onProjects: () -> Void = {}
     var onCleanWorktrees: () -> Void = {}
     var onRemoveAgent: (AgentRunner) -> Void = { _ in }
     var onSize: (CGSize) -> Void
@@ -528,6 +532,7 @@ struct RadarStripView: View {
                 separator
                 Text(repo.branchLabel).foregroundStyle(Theme.magenta)
             }
+            IconButton("sidebar.left", help: "Projets (⌃⌥P)", size: 15, hitSize: 26, action: onProjects)
             IconButton("ellipsis.circle", help: "Menu", size: 16, hitSize: 26, action: onMenu)
         }
         .font(Theme.mono(11))
@@ -597,6 +602,11 @@ struct RadarStripView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .disabled(allRepos.isEmpty)
+            Button(action: onProjects) {
+                Label("Projets… (⌃⌥P)", systemImage: "sidebar.left").font(Theme.mono(12.5, .bold)).foregroundStyle(Theme.magenta)
+            }
+            .buttonStyle(.plain)
+            .help("Le panneau des projets : tes dépôts réunis en workspaces VS Code")
             Button(action: onCleanWorktrees) {
                 Label("Ranger les worktrees d'agents…", systemImage: "trash.slash").font(Theme.mono(11)).foregroundStyle(Theme.dim)
             }

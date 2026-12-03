@@ -578,6 +578,12 @@ private struct CapriSettingsPage: View {
             Toggle("Suivre mes sessions Claude (alertes de VS Code, terminal…)",
                    isOn: Binding(get: { settings.claudeHooks }, set: { _ in model.act { $0.toggleClaudeHooks() } }))
 
+            SectionTitle("Projets")
+            FolderSetting(label: "Dossier des projets", path: settings.projectsRoot) { path in model.act { $0.setProjectsFolders(root: path) } }
+            FolderSetting(label: "Nouveaux workspaces", path: settings.workspacesDirectory) { path in model.act { $0.setProjectsFolders(workspaces: path) } }
+            Text("Le panneau Projets (⌃⌥P, ou le bouton du HUB) cherche tes dépôts git et tes .code-workspace dans le dossier des projets.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+
             SectionTitle("Texte sélectionné")
             Picker("Raccourci (Explique / Traduis / Corrige)", selection: Binding(
                 get: { settings.selectionShortcut }, set: { raw in model.act { $0.setSelectionShortcut(raw) } })) {
@@ -703,5 +709,34 @@ private struct MemoryEditor: View {
                 Button("Ouvrir memoire.md") { Memory.save(text); NSWorkspace.shared.open(Memory.fileURL) }
             }
         }
+    }
+}
+
+/// Un dossier réglable : un champ (modifiable à la main) et « Choisir… ».
+private struct FolderSetting: View {
+    let label: String
+    let path: String
+    let onChange: (String) -> Void
+    @State private var text = ""
+
+    var body: some View {
+        HStack {
+            Text(label).frame(width: 150, alignment: .leading)
+            TextField("~/Project", text: $text).textFieldStyle(.roundedBorder).frame(maxWidth: 280)
+                .onSubmit { onChange(text) }
+            Button("Choisir…") {
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.canCreateDirectories = true
+                panel.directoryURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+                if panel.runModal() == .OK, let url = panel.url {
+                    let chosen = (url.path as NSString).abbreviatingWithTildeInPath
+                    text = chosen
+                    onChange(chosen)
+                }
+            }
+        }
+        .onAppear { text = path }
     }
 }

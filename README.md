@@ -519,6 +519,17 @@ pour leur fenêtre. Quand la session est au repos, le champ du bas devient « Co
 lance un agent sur une COPIE de la session (`--resume <id> --fork-session`), sans jamais écrire dans
 celle que VS Code a ouverte.
 
+**Projets (panneau de gauche).** Bouton ◧ du bandeau, « Projets… » dans le bandeau déplié, ou
+⌃⌥P. Un projet réunit un ou plusieurs dépôts et EST un workspace VS Code (`.code-workspace`) :
+ceux qui existent déjà sous ton dossier des projets apparaissent tout seuls, les nouveaux sont
+créés dans ~/Project/Workspaces/ avec des chemins relatifs. Les deux dossiers se règlent dans
+Réglages → Capri (ou `projectsRoot` / `workspacesDirectory` dans settings.json). Pour chaque projet :
+ses dépôts (branche, modifications, avance/retard, worktrees, PR/CI), ses discussions et leur coût ;
+« Ouvrir dans VS Code » ; « Nouvelle discussion » (agent dans le dépôt principal ★, les autres en
+`--add-dir`, l'onglet Changements montre tous les dépôts) ; ✎ pour modifier (dépôts, nom, dépôt
+principal) en gardant tous les autres réglages du workspace ; 🗑 met le fichier à la Corbeille,
+jamais les dépôts. Le dépôt principal est gardé dans ~/Library/Application Support/Capri/projects.json.
+
 **Changements d'un agent.** Dans le panneau, « Discussion | Changements » : les fichiers modifiés
 dans son dossier (ou son worktree) avec leur diff, « Committer » (git add -A + commit, avec ton
 identité et ta signature habituelles, rien n'est poussé) et « Annuler ce fichier » (avec

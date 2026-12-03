@@ -64,6 +64,7 @@ extension PetController {
         radar.onLaunch = { [weak self] repo in self?.openLauncher(for: repo) }
         radar.onOpenAgent = { [weak self] agent in self?.openProgress(agent) }
         radar.onCleanWorktrees = { [weak self] in self?.cleanWorktrees() }
+        setUpProjects()
         // CI cassée sur une branche : une alerte (avec « Ouvrir » la page GitHub).
         radar.ci.onBroken = { [weak self] repo, branch, url in
             guard let self else { return }
@@ -211,6 +212,7 @@ extension PetController {
     func radarLayoutChanged() {
         if radarMode, chat.isOpen, let (point, target) = radarChatAnchor(chatScreenID) { chat.place(below: point, on: target) }
         sidePanel.relayout()
+        projectsPanel.relayout()
         alerts.relayout()
     }
 

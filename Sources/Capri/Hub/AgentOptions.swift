@@ -46,7 +46,7 @@ extension AgentRunner {
     /// Les arguments de `claude`. Différences avec le cerveau de Capri : ici on garde TES réglages,
     /// les CLAUDE.md du projet et le prompt système normal de Claude Code (c'est un agent de code).
     static func arguments(options: AgentOptions, title: String, context: String, mcpConfig: String? = nil,
-                          worktreeName: String?, resume: String?, fork: Bool = false) -> [String] {
+                          worktreeName: String?, resume: String?, fork: Bool = false, addDirs: [String] = []) -> [String] {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     "--include-partial-messages", "--name", title, "--append-system-prompt", context,
                     // Pas de « Co-Authored-By: Claude » dans ses commits (ancien et nouveau nom du réglage).
@@ -59,6 +59,9 @@ extension AgentRunner {
         // l'extension VS Code. Capri n'ajoute aucune règle à elle.
         args += ["--permission-prompt-tool", "stdio"]
         if let mcpConfig { args += ["--mcp-config", mcpConfig] }
+        // Projet à plusieurs dépôts : les autres dépôts du workspace, comme l'extension VS Code
+        // dans un workspace multi-dossiers (voir Projects.swift).
+        for dir in addDirs { args += ["--add-dir", dir] }
         if let worktreeName { args += ["--worktree", worktreeName] }
         if let resume { args += ["--resume", resume] }
         // « Continuer ici » une session de VS Code : on part d'une COPIE (fork), pour ne jamais écrire

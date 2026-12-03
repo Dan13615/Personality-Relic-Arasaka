@@ -58,12 +58,15 @@ final class AgentManager: ObservableObject {
     /// Lance un agent dans un dossier.
     @discardableResult
     /// `attachments` : des fichiers joints (glisser-déposer ou 📎), voir Attachments.swift.
-    func launch(folder: String, repo: GitRepoInfo?, options: AgentOptions, prompt: String, attachments: [URL] = []) -> AgentRunner? {
+    func launch(folder: String, repo: GitRepoInfo?, options: AgentOptions, prompt: String, attachments: [URL] = [],
+                extraDirectories: [String] = [], projectFile: String? = nil) -> AgentRunner? {
         var options = options
         // « Comme dans VS Code » : le mode de tes sessions de l'extension (auto, default…).
         if options.mode.isEmpty { options.mode = AgentModes.resolveDefault() }
         let agent = AgentRunner(folder: folder, repo: repo, options: options, title: AgentRunner.title(from: prompt))
         agent.usePersona = settings().agentPersona
+        agent.extraDirectories = extraDirectories
+        agent.projectFile = projectFile
         agents.insert(agent, at: 0)
         withClaude({ [weak self] executable in
             guard let self else { return }

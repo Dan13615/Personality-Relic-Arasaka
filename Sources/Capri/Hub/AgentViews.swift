@@ -55,6 +55,11 @@ final class LauncherModel: ObservableObject {
     var onLaunch: (LauncherModel) -> Void = { _ in }
     var onCancel: () -> Void = {}
 
+    /// Discussion d'un projet : son nom, son workspace et ses autres dépôts (--add-dir).
+    var projectName: String?
+    var projectFile: String?
+    var extraDirectories: [String] = []
+
     init(folder: String, repo: GitRepoInfo?, options: AgentOptions, models: [ClaudeModelInfo], busyWarning: String?) {
         self.folder = folder
         self.repo = repo
@@ -70,12 +75,16 @@ final class LauncherModel: ObservableObject {
     }
 
     var header: String {
+        if let projectName { return "Projet \(projectName)" + (repo.map { " · \($0.name) · \($0.branchLabel)" } ?? "") }
         guard let repo else { return (folder as NSString).lastPathComponent }
         return "\(repo.name) · \(repo.branchLabel)"
     }
 
     var subheader: String {
         var text = (folder as NSString).abbreviatingWithTildeInPath
+        if !extraDirectories.isEmpty {
+            text += " + " + extraDirectories.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
+        }
         if let repo {
             switch repo.kind {
             case .worktree: text += " · worktree de \(((repo.parentPath ?? "") as NSString).lastPathComponent)"

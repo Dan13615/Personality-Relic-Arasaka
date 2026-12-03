@@ -24,7 +24,8 @@ extension PetController {
         settings.agentOptions = draft.options
         settings.save()
         if let agent = agentManager.launch(folder: draft.folder, repo: draft.repo, options: draft.options, prompt: draft.prompt,
-                                            attachments: draft.attachments) {
+                                            attachments: draft.attachments, extraDirectories: draft.extraDirectories,
+                                            projectFile: draft.projectFile) {
             sidePanel.replace(draft: draft, with: agent)
         }
     }
@@ -154,5 +155,62 @@ extension PetController {
             log.notice("\(summary, privacy: .public)")
             self.alerts.push(RadarAlert(label: "HUB", title: summary, text: "", actions: [], autoClose: 8), on: self.radar.screen ?? self.screen)
         }
+    }
+
+    // MARK: Le panneau des projets (Hub/ProjectsPanel.swift)
+
+    func setUpProjects() {
+        projectsPanel.connect(agents: agentManager, hub: hub, ci: radar.ci)
+        projectsPanel.screen = { [weak self] in self?.radar.screen ?? self?.screen }
+        projectsPanel.model.root = { [weak self] in self?.settings.projectsRoot ?? "~/Project" }
+        projectsPanel.model.workspacesDirectory = { [weak self] in self?.settings.workspacesDirectory ?? "~/Project/Workspaces" }
+        projectsPanel.actions = ProjectActions(
+            openInVSCode: { [weak self] project in self?.openInVSCode(project) },
+            newDiscussion: { [weak self] project in self?.newDiscussion(in: project) },
+            openAgent: { [weak self] agent in self?.openProgress(agent) },
+            trash: { [weak self] project in self?.confirmTrash(project) },
+            toggleExpanded: { [weak self] in self?.projectsPanel.toggleExpanded() },
+            hide: { [weak self] in self?.projectsPanel.hide() },
+            settings: { [weak self] in self?.showSettings(tab: .capri) })
+        radar.onProjects = { [weak self] in self?.projectsPanel.toggle() }
+        // ⌃⌥P (si une autre app l'a déjà, macOS refuse : on ne l'écrase pas).
+        projectsHotKey = HotKey(keyCode: kVK_ANSI_P, modifiers: controlKey | optionKey, name: "⌃⌥P") { [weak self] in
+            self?.projectsPanel.toggle()
+        }
+    }
+
+    /// « Ouvrir dans VS Code » : le .code-workspace dans VS Code (qui ramène la fenêtre si elle est déjà ouverte).
+    func openInVSCode(_ project: CapriProject) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        if let vscode = WindowWatcher.bundleIDs.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
+            NSWorkspace.shared.open([project.file], withApplicationAt: vscode, configuration: configuration)
+        } else {
+            NSWorkspace.shared.open(project.file)
+        }
+        log.notice("Projet ouvert dans VS Code : \(project.name, privacy: .public)")
+    }
+
+    /// « Nouvelle discussion » : un brouillon dans le panneau de droite, dans le dépôt principal,
+    /// avec les autres dépôts du projet en --add-dir.
+    func newDiscussion(in project: CapriProject) {
+        guard let main = projectsPanel.model.mainRepo(of: project) else { return }
+        let model = LauncherModel(folder: main, repo: Git.info(for: main), options: settings.agentOptions, models: claudeModels, busyWarning: nil)
+        model.projectName = project.name
+        model.projectFile = project.id
+        model.extraDirectories = project.extraDirectories(main: main)
+        sidePanel.openDraft(model)
+    }
+
+    /// Supprimer un projet : on dit exactement ce qui part (le fichier) et ce qui reste (les dépôts).
+    func confirmTrash(_ project: CapriProject) {
+        let alert = NSAlert()
+        alert.messageText = "Supprimer le projet « \(project.name) » ?"
+        alert.informativeText = "Le fichier \((project.file.path as NSString).abbreviatingWithTildeInPath) va à la Corbeille (récupérable). "
+            + "Les \(project.folders.count) dépôt(s) et leurs fichiers ne sont pas touchés."
+        alert.addButton(withTitle: "Mettre à la Corbeille")
+        alert.addButton(withTitle: "Annuler")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        projectsPanel.model.trash(project)
     }
 }

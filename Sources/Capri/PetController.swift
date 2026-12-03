@@ -79,6 +79,10 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     private(set) lazy var agentManager = AgentManager { [unowned self] in self.settings }
     /// Le panneau des discussions, collé au bord droit de l'écran du bandeau.
     let sidePanel = SidePanelController()
+    /// Le panneau des projets, à gauche (Hub/ProjectsPanel.swift).
+    let projectsPanel = ProjectsPanelController()
+    /// ⌃⌥P : ouvrir / fermer le panneau des projets.
+    var projectsHotKey: HotKey?
     var sidePanelSubscription: AnyCancellable?
     /// Les alertes qui descendent du bandeau (agenda, réponses, sessions Claude).
     let alerts = RadarAlertController()
@@ -167,6 +171,13 @@ final class PetController: NSObject, @preconcurrency SKSceneDelegate {
     // MARK: - Réglages (fenêtre et petits réglages qu'elle modifie)
 
     func showSettings(tab: SettingsTab = .claude) { settingsWindow.show(tab: tab) }
+
+    func setProjectsFolders(root: String? = nil, workspaces: String? = nil) {
+        if let root, !root.isEmpty { settings.projectsRoot = root }
+        if let workspaces, !workspaces.isEmpty { settings.workspacesDirectory = workspaces }
+        settings.save()
+        if projectsPanel.isVisible { projectsPanel.model.refresh() }
+    }
 
     func setDevPowers(_ on: Bool) {
         settings.devPowers = on
